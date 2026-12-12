@@ -15,6 +15,7 @@ from ..environment.layout import Axis, Layout, Mapped, extent
 from ..lib_types import DATA
 from ..utility.util import fold_in
 from .pools import Pool, number_of_examples, read
+from .windows import in_windows, window_count, window_lengths
 
 
 @dataclass(frozen=True)
@@ -62,12 +63,15 @@ def calls_with_axes(
     pool = {field: arrays[field] for field in asked}
     batch = examples_per_batch(axes)
     examples_per_call = math.prod(extent(axis) for axis in axes)
+    lengths = window_lengths(asked, axes, pool)
+    windows = window_count(lengths, pool)
     whole_pool = grain.MapDataset.source([pool])
     forever = whole_pool.repeat()
     passes = forever.map_with_index(
         lambda number, whole: one_pass(whole, batch, feed.shuffle, feed.padding, fold_in(seed, number))
     )
-    in_order = passes.to_iter_dataset(grain.ReadOptions(num_threads=0, prefetch_buffer_size=0))
+    cut = passes.map(lambda whole_batches: in_windows(whole_batches, batch, windows, lengths, feed.padding))
+    in_order = cut.to_iter_dataset(grain.ReadOptions(num_threads=0, prefetch_buffer_size=0))
     calls = grain.experimental.RebatchIterDataset(in_order, batch_size=examples_per_call)
     return calls.map(
         lambda call: {
