@@ -7,6 +7,7 @@ from pyrsistent import pmap
 
 from ..environment.layout import Axis, Layout, Mapped, Scanned
 from ..environment.record import swap_name
+from ..environment.when import Always, Flagged
 from .term import Batch, Borrow, Cell, Gradient, Learn, Lift, Rename, Reparam, Reset, Scan, Source, Tensor, Term, Then
 
 
@@ -45,8 +46,17 @@ def layout[X, Y](t: Rename[X, Y]) -> Mapping[str, Layout]:
 
 
 @overload
-def layout[X, Y](t: Reparam[X, Y] | Reset[X, Y] | Gradient[X, Y]) -> Mapping[str, Layout]:
+def layout[X, Y](t: Reparam[X, Y] | Gradient[X, Y]) -> Mapping[str, Layout]:
     return layout(t.cell)
+
+
+@overload
+def layout[X, Y](t: Reset[X, Y]) -> Mapping[str, Layout]:
+    match t.when:
+        case Always():
+            return layout(t.cell)
+        case Flagged(name):
+            return pmap({**layout(t.cell), name: Layout((), ())})
 
 
 @overload

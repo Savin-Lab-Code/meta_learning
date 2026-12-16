@@ -5,6 +5,7 @@ from ..environment.borrowed import Borrowed
 from ..environment.env import Par
 from ..environment.origin import Origin
 from ..environment.record import restrict_keys
+from ..environment.when import Always
 from ..language.term import Term
 from ..lib_types import PRNG
 
@@ -21,4 +22,4 @@ def validation[X, Y](
     def origin(init_body: Callable[[Callable[[str], PRNG]], Par]) -> Origin:
         return starter(start_kind, lambda key: only_trained(init_body(key)), only_trained)
 
-    return body.reset(to_reset, prng).borrow(Borrowed(names, origin))
+    return body.reset(to_reset, prng, Always()).borrow(Borrowed(names, origin))

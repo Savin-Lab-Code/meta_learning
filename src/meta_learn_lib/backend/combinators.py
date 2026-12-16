@@ -14,6 +14,7 @@ from ..category.writer import Writer, pure
 from ..environment.env import HP, Env, Log, Par, St
 from ..environment.optimizer import Optimizer
 from ..environment.record import join, restrict_keys, split, without_keys
+from ..environment.when import Always, Flagged, When
 from ..lib_types import PRNG
 from ..utility.util import filter_scan, zero_cotangent_like
 from .autodiff import R, mealy_autodiff, para_autodiff
@@ -24,6 +25,7 @@ def reset[X, DX, Y, DY](
     start: Callable[[Par, PRNG], St],
     to_reset: frozenset[str],
     prng: str,
+    when: When,
 ) -> Mealy[Log, Par, Par, St, St, X, DX, Y, DY]:
     merge = cell.step.monoid.mappend
     only_reset = restrict_keys(to_reset)
@@ -33,13 +35,28 @@ def reset[X, DX, Y, DY](
         start_key, next_key = jax.random.split(state.prngs[prng])
         started_state = only_reset(start(params, PRNG(start_key)))
         kept_state = without_reset(state)
-        restarted_state = merge(kept_state, started_state)
+        match when:
+            case Always():
+                chosen_state = started_state
+            case Flagged(name):
+                flag = params.data[name]
+                carried_state = only_reset(state)
+                chosen_state = jax.tree.map(
+                    lambda started, carried: jnp.where(flag > 0.5, started, carried),
+                    started_state,
+                    carried_state,
+                )
+        restarted_state = merge(kept_state, chosen_state)
         return pure(Proxy[Log](), Env.prngs[prng].set(restarted_state, PRNG(next_key)))
 
     restart = para_autodiff(restart_state, cell.step.monoid)
-    forget = R(without_reset)
     reset_then_step = restart.first(Proxy[tuple[X, DX]]()) >> cell.step
-    return Mealy(reset_then_step.post(forget.first(Proxy[tuple[Y, DY]]())))
+    match when:
+        case Always():
+            forget = R(without_reset)
+            return Mealy(reset_then_step.post(forget.first(Proxy[tuple[Y, DY]]())))
+        case Flagged():
+            return Mealy(reset_then_step)
 
 
 def scan[X, DX, Y, DY](

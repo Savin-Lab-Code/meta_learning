@@ -39,6 +39,13 @@ class Part(Pool):
     number: int
 
 
+@dataclass(frozen=True)
+class WithStarts(Pool):
+    of: Pool
+    along: str
+    name: str
+
+
 def number_of_examples(arrays: Mapping[str, np.ndarray]) -> int:
     return len(next(iter(arrays.values())))
 
@@ -60,6 +67,15 @@ def dataset_of(kind: Part, root: str, global_seed: int) -> grain.MapDataset[dict
     start, stop = edges[kind.number]
     seed = fold_in(global_seed, zlib.crc32(b"split"), kind.split.seed)
     return dataset_of(kind.split.of, root, global_seed).shuffle(seed=seed)[start:stop]
+
+
+@overload
+def dataset_of(kind: WithStarts, root: str, global_seed: int) -> grain.MapDataset[dict[str, np.ndarray]]:
+    def with_starts(example: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        steps = np.arange(len(example[kind.along]))
+        return {**example, kind.name: (steps == 0).astype(np.float32)}
+
+    return dataset_of(kind.of, root, global_seed).map(with_starts)
 
 
 @overload

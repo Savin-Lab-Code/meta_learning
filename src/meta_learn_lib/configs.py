@@ -32,6 +32,7 @@ from .data.datasets import (
 )
 from .data.feed import Feed
 from .data.pools import Examples, Part, Pool, Split
+from .environment.when import Always
 from .language.layout import layout
 from .language.term import Term
 from .library.feedback import memory_scan
@@ -285,6 +286,7 @@ rnn32_tracked = (
     .reset(
         to_reset=RNN32_CARRIED,
         prng="resets",
+        when=Always(),
     )
     .rename(
         prefixed(
@@ -1589,6 +1591,7 @@ memscan_train_step = (
     .reset(
         to_reset=MEMSCAN_CARRIED,
         prng="resets",
+        when=Always(),
     )
     .rename(
         prefixed(

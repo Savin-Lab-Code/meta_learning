@@ -8,6 +8,7 @@ from pyrsistent import pmap
 
 from ..environment.env import Env, Par, St
 from ..environment.record import keep_left, relabel, restrict_keys, swap_name, without_keys
+from ..environment.when import Always, Flagged
 from ..lib_types import PRNG
 from ..utility.util import by_name
 from .term import Batch, Borrow, Cell, Gradient, Learn, Lift, Rename, Reparam, Reset, Scan, Source, Tensor, Term, Then
@@ -136,9 +137,13 @@ def start[X, Y](t: Reparam[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
 @overload
 def start[X, Y](t: Reset[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
     inside_state = start(t.cell, p, key)
-    outside_state = without_keys(t.to_reset)(inside_state)
     reset_key = Env(prngs=pmap({t.prng: key(t.prng)}))
-    return keep_left(outside_state, reset_key)
+    match t.when:
+        case Always():
+            outside_state = without_keys(t.to_reset)(inside_state)
+            return keep_left(outside_state, reset_key)
+        case Flagged():
+            return keep_left(inside_state, reset_key)
 
 
 @overload

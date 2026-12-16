@@ -58,7 +58,7 @@ def build[X, Y](t: Reparam[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]:
 
 @overload
 def build[X, Y](t: Reset[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]:
-    return reset(build(t.cell), lambda p, key: start(t.cell, p, by_name(key)), t.to_reset, t.prng)
+    return reset(build(t.cell), lambda p, key: start(t.cell, p, by_name(key)), t.to_reset, t.prng, t.when)
 
 
 @overload
