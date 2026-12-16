@@ -109,8 +109,8 @@ def latest(place: FileCheckpoints, fresh: Checkpoint) -> Checkpoint:
 
 @overload
 def latest(place: StartingFrom, fresh: Checkpoint) -> Checkpoint:
-    given = jax.tree.map(jnp.copy, restrict_keys(names(fresh.state))(place.state))
-    return replace(fresh, state=keep_left(given, fresh.state))
+    given = restrict_keys(names(fresh.state))(place.state)
+    return replace(fresh, state=jax.tree.map(jnp.copy, keep_left(given, fresh.state)))
 
 
 @overload

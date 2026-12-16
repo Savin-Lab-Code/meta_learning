@@ -55,10 +55,7 @@ def looped[Y](experiment: Experiment[Y]) -> Term[tuple[()], Y]:
     return experiment.program.scan(to_scan=frozenset(layout(experiment.program)), length=experiment.steps_per_call)
 
 
-def started[Y](
-    experiment: Experiment[Y],
-    checkpoints: Checkpoints,
-) -> tuple[Env, Checkpoint, grain.DatasetIterator[Env]]:
+def prepared[Y](experiment: Experiment[Y]) -> tuple[Env, Env, grain.IterDataset[Env]]:
     parameter_seed = fold_in(experiment.global_seed, zlib.crc32(b"parameters"), experiment.parameter_seed)
     whole = looped(experiment)
     parameters, start_state = init_and_start(whole, PRNG(jax.random.key(parameter_seed)))
@@ -69,6 +66,15 @@ def started[Y](
         global_seed=experiment.global_seed,
         loader_seed=experiment.loader_seed,
     )
+    return parameters, start_state, loader
+
+
+def started[Y](
+    experiment: Experiment[Y],
+    checkpoints: Checkpoints,
+    start_state: Env,
+    loader: grain.IterDataset[Env],
+) -> tuple[Checkpoint, grain.DatasetIterator[Env]]:
     stream = iter(
         grain.experimental.ThreadPrefetchIterDataset(
             loader,
@@ -80,7 +86,7 @@ def started[Y](
     stream.set_state(begin.loader_position)
     if begin.calls_done > 0:
         print(f"Resumed from checkpoint at call {begin.calls_done}.")
-    return parameters, begin, stream
+    return begin, stream
 
 
 def compile_aot[Y](
@@ -100,7 +106,8 @@ def compile_aot[Y](
 
 
 def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging) -> Env:
-    parameters, begin, stream = started(experiment, checkpoints)
+    parameters, start_state, loader = prepared(experiment)
+    begin, stream = started(experiment, checkpoints, start_state, loader)
     first_data = next(stream)
     compiled = compile_aot(experiment, parameters, begin.state, first_data)
 
@@ -116,25 +123,36 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             samplers=(),
         )
 
-    def compile_sampler(sampler: Sampler) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
+    def compile_sampler(
+        sampler: Sampler,
+        same_draws: tuple[Env, Env, grain.IterDataset[Env]],
+    ) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
         alone = side_program(sampler, experiment.global_seed)
-        side_parameters, side_begin, side_stream = started(alone, StartingFrom(state=begin.state))
+        side_parameters, side_start, side_loader = same_draws
+        side_begin, side_stream = started(alone, StartingFrom(state=begin.state), side_start, side_loader)
         with contextlib.closing(side_stream):
             return compile_aot(alone, side_parameters, side_begin.state, next(side_stream))
 
     def sample(
         sampler: Sampler,
         compiled_sampler: Callable[[Env, Env, Env], tuple[Env, Env]],
+        same_draws: tuple[Env, Env, grain.IterDataset[Env]],
         reached: Checkpoint,
     ) -> None:
         new_draws = fold_in(experiment.global_seed, zlib.crc32(b"sample"), reached.calls_done)
         alone = side_program(sampler, new_draws if sampler.new_draws_each_time else experiment.global_seed)
-        side_parameters, side_begin, side_stream = started(alone, StartingFrom(state=reached.state))
+        side_parameters, side_start, side_loader = prepared(alone) if sampler.new_draws_each_time else same_draws
+        side_begin, side_stream = started(alone, StartingFrom(state=reached.state), side_start, side_loader)
         with contextlib.closing(side_stream):
             _, logs = compiled_sampler(side_parameters, side_begin.state, next(side_stream))
         report(sampler.reporter, logs, reached.calls_done * experiment.steps_per_call, logging)
 
-    compiled_samplers = tuple(compile_sampler(sampler) for sampler in experiment.samplers)
+    prepared_samplers = tuple(
+        prepared(side_program(sampler, experiment.global_seed)) for sampler in experiment.samplers
+    )
+    compiled_samplers = tuple(
+        compile_sampler(sampler, same_draws) for sampler, same_draws in zip(experiment.samplers, prepared_samplers)
+    )
     reached = begin
     remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
     with contextlib.closing(stream):
@@ -150,9 +168,9 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             if experiment.checkpoint_every > 0 and reached.calls_done % experiment.checkpoint_every == 0:
                 logging.flush()
                 save(checkpoints, reached)
-            for sampler, compiled_sampler in zip(experiment.samplers, compiled_samplers):
+            for sampler, compiled_sampler, same_draws in zip(experiment.samplers, compiled_samplers, prepared_samplers):
                 if reached.calls_done % sampler.every == 0:
-                    sample(sampler, compiled_sampler, reached)
+                    sample(sampler, compiled_sampler, same_draws, reached)
     return reached.state
 
 
