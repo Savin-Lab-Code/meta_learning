@@ -148,10 +148,20 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         report(sampler.reporter, logs, reached.calls_done * experiment.steps_per_call, logging)
 
     prepared_samplers = tuple(
-        prepared(side_program(sampler, experiment.global_seed)) for sampler in experiment.samplers
+        prepared(
+            side_program(
+                sampler,
+                experiment.global_seed,
+            )
+        )
+        for sampler in experiment.samplers
     )
     compiled_samplers = tuple(
-        compile_sampler(sampler, same_draws) for sampler, same_draws in zip(experiment.samplers, prepared_samplers)
+        compile_sampler(
+            sampler,
+            same_draws,
+        )
+        for sampler, same_draws in zip(experiment.samplers, prepared_samplers)
     )
     reached = begin
     remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
