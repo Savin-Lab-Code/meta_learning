@@ -57,7 +57,7 @@ def init[X, Y](t: Batch[X, Y], key: Callable[[str], PRNG]) -> Env:
         member_params = init(t.cell, member_key)
         return only_mapped(member_params)
 
-    mapped_params = eqx.filter_vmap(member)(jnp.arange(t.size))
+    mapped_params = eqx.filter_jit(eqx.filter_vmap(member))(jnp.arange(t.size))
     unbatched_params = init(t.cell, key)
     shared_params = without_mapped(unbatched_params)
     return keep_left(mapped_params, shared_params)
@@ -164,7 +164,7 @@ def start[X, Y](t: Batch[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
         member_state = start(t.cell, whole_params, member_key)
         return only_mapped(member_state)
 
-    mapped_state = eqx.filter_vmap(member)(jnp.arange(t.size), mapped_params)
+    mapped_state = eqx.filter_jit(eqx.filter_vmap(member))(jnp.arange(t.size), mapped_params)
     first_member_params = jax.tree.map(lambda a: a[0] if eqx.is_array(a) else a, mapped_params)
     first_whole_params = keep_left(first_member_params, shared_params)
     first_state = start(t.cell, first_whole_params, key)
