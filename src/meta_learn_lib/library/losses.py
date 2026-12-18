@@ -3,7 +3,8 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from ..backend.autodiff import R
+from ..backend.autodiff import R, logged
+from ..category.lib_types import Proxy
 from ..choices.priors import GaussianPrior, Prior, log_density
 from ..choices.reductions import Reduction, counter
 from ..language.term import Lift
@@ -127,9 +128,18 @@ def kl_sampled(
     return masked_divergence(divergence, mask_value, reduction)
 
 
-def masked_mean() -> Lift[tuple[jax.Array, jax.Array], jax.Array]:
-    def divide(sums_and_counts: tuple[jax.Array, jax.Array]) -> jax.Array:
-        sums, counts = sums_and_counts
-        return jnp.sum(sums) / jnp.maximum(jnp.sum(counts), 1.0)
+def mean_of_labeled(sums_and_counts: tuple[jax.Array, jax.Array]) -> jax.Array:
+    sums, counts = sums_and_counts
+    return jnp.sum(sums) / jnp.maximum(jnp.sum(counts), 1.0)
 
-    return Lift(R(divide))
+
+def masked_mean() -> Lift[tuple[jax.Array, jax.Array], jax.Array]:
+    return Lift(R(mean_of_labeled))
+
+
+def log_labeled_mean(name: str) -> Lift[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]:
+    def mean_or_nan(sums_and_counts: tuple[jax.Array, jax.Array]) -> jax.Array:
+        _, counts = sums_and_counts
+        return jnp.where(jnp.sum(counts) > 0, mean_of_labeled(sums_and_counts), jnp.nan)
+
+    return Lift(logged(Proxy[tuple[jax.Array, jax.Array]](), name, mean_or_nan))

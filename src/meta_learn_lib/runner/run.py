@@ -171,7 +171,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             reached = Checkpoint(state=state, loader_position=stream.get_state(), calls_done=calls_done)
             first_step = (reached.calls_done - 1) * experiment.steps_per_call
             logging.scalars(table_of(logs, first_step, experiment.log_every))
-            if not all(bool(jnp.all(jnp.isfinite(logs.arrays[name]))) for name in experiment.must_stay_finite):
+            if not all(bool(jnp.isfinite(jnp.nanmean(logs.arrays[name]))) for name in experiment.must_stay_finite):
                 watched = sorted(experiment.must_stay_finite)
                 print(f"[abort] non-finite value in {watched} at call {reached.calls_done}; stopping.")
                 break

@@ -17,6 +17,7 @@ from .choices.step_changes import Damped, Mixed
 from .choices.summaries import L2, Values
 from .data.constants import MNIST_MEAN, MNIST_STD
 from .data.datasets import (
+    DelayAdd,
     Everywhere,
     Grid,
     Inside,
@@ -31,8 +32,8 @@ from .data.datasets import (
     Sos,
 )
 from .data.feed import Feed
-from .data.pools import Examples, Part, Pool, Split
-from .environment.when import Always
+from .data.pools import Examples, Part, Pool, Split, WithStarts
+from .environment.when import Always, Flagged
 from .language.layout import layout
 from .language.term import Term
 from .library.feedback import memory_scan
@@ -51,7 +52,14 @@ from .library.layers import (
     weighted,
 )
 from .library.learning_rules import changed, finite_difference, rtrl
-from .library.losses import cross_entropy_with_integer_labels, kl_gaussian, masked_mean, squared_error
+from .library.losses import (
+    cross_entropy,
+    cross_entropy_with_integer_labels,
+    kl_gaussian,
+    log_labeled_mean,
+    masked_mean,
+    squared_error,
+)
 from .library.optimizers import adam, exponentiated_gradient_descent, gradient_logged, projected, sgd
 from .library.reparametrizations import gradient_clip
 from .library.validation import validation
@@ -1665,6 +1673,275 @@ MEMSCAN_TINY_EVALUATION = replace(
     MEMSCAN_TINY,
     program=memscan_evaluated,
     feeds=(memscan_test_feed,),
+    steps_per_call=1,
+    calls=1,
+    must_stay_finite=frozenset({"test_loss"}),
+    checkpoint_every=0,
+    samplers=(),
+)
+
+DELAY_ADD_FIRST = 15
+DELAY_ADD_SECOND = 17
+DELAY_ADD_HIDDEN = 32
+DELAY_ADD_WINDOW = 16
+DELAY_ADD_STREAM_STEPS = 100_000
+DELAY_ADD_TEST_STREAM_STEPS = 5_000
+DELAY_ADD_SEQUENCE_STEPS = 100
+DELAY_ADD_SEQUENCES = 1_000
+DELAY_ADD_TEST_SEQUENCES = 100
+DELAY_ADD_BATCH = 10
+DELAY_ADD_WEIGHTS = frozenset({"W", "U", "b", "V", "c"})
+DELAY_ADD_RECURRENT = frozenset({"W", "U", "b"})
+DELAY_ADD_CARRIED = frozenset({"h", "influence"})
+DELAY_ADD_ONLINE_OWN = DELAY_ADD_CARRIED | {"x", "y", "loss"}
+DELAY_ADD_SEQUENCE_OWN = DELAY_ADD_ONLINE_OWN | {"starts", "resets"}
+DELAY_ADD_TEST_OWN = frozenset({"x", "y", "h", "loss", "resets"})
+DELAY_ADD_PADDING = {"x": 0.0, "y": LABEL_MASK, "starts": 0.0}
+
+delay_add_cell = rnn(
+    n_in=2,
+    n=DELAY_ADD_HIDDEN,
+    act=Tanh(),
+    w_rec="W",
+    w_in="U",
+    offset="b",
+    normalization=("ln", NoNorm()),
+    time_constant=("alpha", Constant(1.0)),
+    hidden=("h", Zeros(), Stored()),
+)
+delay_add_tracked = delay_add_cell.gradient(
+    rtrl(
+        targets=DELAY_ADD_RECURRENT,
+        states=frozenset({"h"}),
+        influence="influence",
+    )
+)
+delay_add_readout = linear(
+    n_in=DELAY_ADD_HIDDEN,
+    n=2,
+    weights=("V", LecunNormal()),
+) >> bias(
+    shape=(2,),
+    offset=("c", Zeros()),
+)
+
+
+def delay_add_step(recurrent: Term[jax.Array, jax.Array]) -> Term[tuple[()], tuple[jax.Array, jax.Array]]:
+    return paired(
+        main=source(name="x", shape=(2,)) >> recurrent >> delay_add_readout,
+        other=source(name="y", shape=(2,)),
+    ) >> cross_entropy(
+        mask_value=LABEL_MASK,
+        reduction=PerExample(),
+    )
+
+
+delay_add_learner = adam(
+    trained=(DELAY_ADD_WEIGHTS, Fresh()),
+    learning_rate=("lr", Constant(0.001)),
+    weight_decay=("wd", Constant(0.0)),
+    momentum=("mom", Constant(0.9)),
+    b2=0.999,
+    eps=1e-8,
+    eps_root=0.0,
+    optstate="opt",
+)
+delay_add_online = (
+    (
+        delay_add_step(delay_add_tracked).scan(
+            to_scan=frozenset({"x", "y"}),
+            length=DELAY_ADD_WINDOW,
+        )
+        >> log_labeled_mean("loss")
+        >> masked_mean()
+        >> seed()
+    )
+    .learn(delay_add_learner)
+    .rename(
+        prefixed(
+            names=DELAY_ADD_ONLINE_OWN,
+            prefix="train_",
+        )
+    )
+)
+delay_add_sequences = (
+    (
+        delay_add_step(
+            delay_add_tracked.reset(
+                to_reset=DELAY_ADD_CARRIED,
+                prng="resets",
+                when=Flagged(name="starts"),
+            )
+        )
+        .scan(
+            to_scan=frozenset({"x", "y", "starts"}),
+            length=DELAY_ADD_WINDOW,
+        )
+        .batch(
+            to_map=DELAY_ADD_CARRIED | {"x", "y", "starts"},
+            size=DELAY_ADD_BATCH,
+        )
+        >> log_labeled_mean("loss")
+        >> masked_mean()
+        >> seed()
+    )
+    .learn(delay_add_learner)
+    .rename(
+        prefixed(
+            names=DELAY_ADD_SEQUENCE_OWN,
+            prefix="train_",
+        )
+    )
+)
+delay_add_online_tested = held_out_pass(
+    body=(
+        delay_add_step(delay_add_cell).scan(
+            to_scan=frozenset({"x", "y"}),
+            length=DELAY_ADD_TEST_STREAM_STEPS,
+        )
+        >> masked_mean()
+        >> log("loss")
+    ),
+    trained=(DELAY_ADD_WEIGHTS, Fresh()),
+    to_reset=frozenset({"h"}),
+    prng="resets",
+    own=DELAY_ADD_TEST_OWN,
+    prefix="test_",
+)
+delay_add_sequences_tested = held_out_pass(
+    body=(
+        delay_add_step(delay_add_cell)
+        .scan(
+            to_scan=frozenset({"x", "y"}),
+            length=DELAY_ADD_SEQUENCE_STEPS,
+        )
+        .batch(
+            to_map=frozenset({"x", "y", "h"}),
+            size=DELAY_ADD_TEST_SEQUENCES,
+        )
+        >> masked_mean()
+        >> log("loss")
+    ),
+    trained=(DELAY_ADD_WEIGHTS, Fresh()),
+    to_reset=frozenset({"h"}),
+    prng="resets",
+    own=DELAY_ADD_TEST_OWN,
+    prefix="test_",
+)
+delay_add_online_data = DelayAdd(
+    first_delay=DELAY_ADD_FIRST,
+    second_delay=DELAY_ADD_SECOND,
+    stretch=1,
+    bits=DELAY_ADD_STREAM_STEPS,
+    count=1,
+    mask_value=LABEL_MASK,
+    seed=0,
+)
+delay_add_sequence_data = replace(
+    delay_add_online_data,
+    bits=DELAY_ADD_SEQUENCE_STEPS,
+    count=DELAY_ADD_SEQUENCES,
+)
+DELAY_ADD_ONLINE = Experiment(
+    program=delay_add_online,
+    feeds=(
+        Feed(
+            pool=Examples(dataset=delay_add_online_data, names=("x", "y")),
+            prefix="train_",
+            shuffle=False,
+            padding=DELAY_ADD_PADDING,
+        ),
+    ),
+    root=DATA_ROOT,
+    steps_per_call=250,
+    calls=25,
+    global_seed=14,
+    parameter_seed=1,
+    loader_seed=1,
+    prefetch_buffer_size=2,
+    must_stay_finite=frozenset({"train_loss"}),
+    checkpoint_every=5,
+    log_every=1,
+    log_title="train",
+    logs=(
+        Hdf5Log(directory=LOG_ROOT),
+        MatplotlibLog(directory=LOG_ROOT),
+    ),
+    samplers=(),
+)
+DELAY_ADD_ONLINE_EVALUATION = replace(
+    DELAY_ADD_ONLINE,
+    program=delay_add_online_tested,
+    feeds=(
+        Feed(
+            pool=Examples(
+                dataset=replace(
+                    delay_add_online_data,
+                    bits=DELAY_ADD_TEST_STREAM_STEPS,
+                    seed=1,
+                ),
+                names=("x", "y"),
+            ),
+            prefix="test_",
+            shuffle=False,
+            padding=DELAY_ADD_PADDING,
+        ),
+    ),
+    steps_per_call=1,
+    calls=1,
+    must_stay_finite=frozenset({"test_loss"}),
+    checkpoint_every=0,
+    samplers=(),
+)
+DELAY_ADD_SEQUENCES = Experiment(
+    program=delay_add_sequences,
+    feeds=(
+        Feed(
+            pool=WithStarts(
+                of=Examples(dataset=delay_add_sequence_data, names=("x", "y")),
+                along="x",
+                name="starts",
+            ),
+            prefix="train_",
+            shuffle=True,
+            padding=DELAY_ADD_PADDING,
+        ),
+    ),
+    root=DATA_ROOT,
+    steps_per_call=70,
+    calls=100,
+    global_seed=14,
+    parameter_seed=1,
+    loader_seed=1,
+    prefetch_buffer_size=2,
+    must_stay_finite=frozenset({"train_loss"}),
+    checkpoint_every=25,
+    log_every=1,
+    log_title="train",
+    logs=(
+        Hdf5Log(directory=LOG_ROOT),
+        MatplotlibLog(directory=LOG_ROOT),
+    ),
+    samplers=(),
+)
+DELAY_ADD_SEQUENCES_EVALUATION = replace(
+    DELAY_ADD_SEQUENCES,
+    program=delay_add_sequences_tested,
+    feeds=(
+        Feed(
+            pool=Examples(
+                dataset=replace(
+                    delay_add_sequence_data,
+                    count=DELAY_ADD_TEST_SEQUENCES,
+                    seed=1,
+                ),
+                names=("x", "y"),
+            ),
+            prefix="test_",
+            shuffle=False,
+            padding=DELAY_ADD_PADDING,
+        ),
+    ),
     steps_per_call=1,
     calls=1,
     must_stay_finite=frozenset({"test_loss"}),
