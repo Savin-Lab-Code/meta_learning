@@ -64,9 +64,9 @@ from .library.optimizers import adam, exponentiated_gradient_descent, gradient_l
 from .library.reparametrizations import gradient_clip
 from .library.validation import validation
 from .library.wiring import add, copy, drop, fst, halves, identity, interpolate, last, log, paired, reshape, seed
-from .runner.logs import Hdf5Log, MatplotlibLog
-from .runner.disentanglement import GaussianTotalCorrelation, Modularity, MutualInformationGap
-from .runner.reports import (
+from .logs.logs import Hdf5Log, MatplotlibLog
+from .reports.disentanglement import GaussianTotalCorrelation, Modularity, MutualInformationGap
+from .reports.reports import (
     DisentanglementReporter,
     GridDeformationReporter,
     GridReporter,

@@ -19,8 +19,8 @@ from ..language.term import Term
 from ..lib_types import PRNG
 from ..utility.util import fold_in
 from .checkpoints import Checkpoint, Checkpoints, StartingFrom, latest, save
-from .logs import Logging, LogTo, Scalars, table_of, under
-from .reports import Reporter, report
+from ..logs.logs import Logging, LogTo, Scalars, table_of, under
+from ..reports.reports import Reporter, report
 
 
 @dataclass(frozen=True)

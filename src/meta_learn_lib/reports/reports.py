@@ -10,7 +10,7 @@ from plum import dispatch
 from ..data.datasets import Pixels, inverse_pixel_function
 from ..environment.env import Env
 from .disentanglement import Metric, score
-from .logs import Logging, Picture, Scalars, height_width_channels
+from ..logs.logs import Logging, Picture, Scalars, height_width_channels
 
 
 @dataclass(frozen=True)

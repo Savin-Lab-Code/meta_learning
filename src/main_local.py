@@ -6,7 +6,7 @@ import jax
 
 from meta_learn_lib import configs
 from meta_learn_lib.runner.checkpoints import FileCheckpoints
-from meta_learn_lib.runner.logs import logging_to
+from meta_learn_lib.logs.logs import logging_to
 from meta_learn_lib.runner.run import Trial, evaluate, run
 
 
