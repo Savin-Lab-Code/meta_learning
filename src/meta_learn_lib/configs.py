@@ -75,13 +75,14 @@ from .runner.reports import (
     PlotReporter,
     UmapReporter,
 )
-from .runner.run import Experiment, Sampler
+from .runner.run import Experiment, Sampler, Trial
 from .utility.util import prefixed
 
 LABEL_MASK = -1.0
 UNLABELED_MASK = -100.0
 DATA_ROOT = "/scratch/wlp9800/datasets/data"
 LOG_ROOT = "/scratch/wlp9800/offline_logs"
+CHECKPOINT_ROOT = "/scratch/wlp9800/datasets/checkpoints"
 
 
 def batched_loss[X, Y](
@@ -447,6 +448,7 @@ OHO_RNN32 = Experiment(
     prefetch_buffer_size=2,
     must_stay_finite=frozenset({"train_loss"}),
     checkpoint_every=25,
+    checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
     logs=(
@@ -464,6 +466,10 @@ OHO_RNN32_EVALUATION = replace(
     must_stay_finite=frozenset({"test_loss"}),
     checkpoint_every=0,
     samplers=(),
+)
+OHO_RNN32_TRIAL = Trial(
+    training=OHO_RNN32,
+    evaluation=OHO_RNN32_EVALUATION,
 )
 
 VAE_LATENT = 2
@@ -953,6 +959,7 @@ VAE_BASELINE = Experiment(
     prefetch_buffer_size=2,
     must_stay_finite=frozenset({"train_loss"}),
     checkpoint_every=100,
+    checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="vae_baseline",
     logs=(
@@ -980,6 +987,10 @@ VAE_BASELINE_EVALUATION = replace(
     must_stay_finite=frozenset({"test_loss"}),
     checkpoint_every=0,
     samplers=(),
+)
+VAE_BASELINE_TRIAL = Trial(
+    training=VAE_BASELINE,
+    evaluation=VAE_BASELINE_EVALUATION,
 )
 
 vae_oho_elbo = (
@@ -1098,6 +1109,10 @@ OHO_VAE_EVALUATION = replace(
     VAE_BASELINE_EVALUATION,
     program=vae_oho_evaluated,
     log_title="oho_vae",
+)
+OHO_VAE_TRIAL = Trial(
+    training=OHO_VAE,
+    evaluation=OHO_VAE_EVALUATION,
 )
 
 SOS_GRID_SIZE = 28
@@ -1427,6 +1442,10 @@ SOS_BASELINE_EVALUATION = replace(
     feeds=(sos_test_feed,),
     log_title="sos_baseline",
 )
+SOS_BASELINE_TRIAL = Trial(
+    training=SOS_BASELINE,
+    evaluation=SOS_BASELINE_EVALUATION,
+)
 sos_oho_inner = sgd(
     trained=(VAE_WEIGHTS, Fresh()),
     learning_rate=("lr", Constant(0.1)),
@@ -1509,6 +1528,10 @@ OHO_SOS_EVALUATION = replace(
     SOS_BASELINE_EVALUATION,
     program=vae_oho_evaluated,
     log_title="oho_sos",
+)
+OHO_SOS_TRIAL = Trial(
+    training=OHO_SOS,
+    evaluation=OHO_SOS_EVALUATION,
 )
 
 MEMSCAN_PIXELS = 28 * 28
@@ -1664,6 +1687,7 @@ MEMSCAN_TINY = Experiment(
     prefetch_buffer_size=2,
     must_stay_finite=frozenset({"train_loss"}),
     checkpoint_every=0,
+    checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="no_oho",
     logs=(Hdf5Log(directory=LOG_ROOT),),
@@ -1678,6 +1702,10 @@ MEMSCAN_TINY_EVALUATION = replace(
     must_stay_finite=frozenset({"test_loss"}),
     checkpoint_every=0,
     samplers=(),
+)
+MEMSCAN_TINY_TRIAL = Trial(
+    training=MEMSCAN_TINY,
+    evaluation=MEMSCAN_TINY_EVALUATION,
 )
 
 DELAY_ADD_FIRST = 15
@@ -1861,6 +1889,7 @@ DELAY_ADD_ONLINE = Experiment(
     prefetch_buffer_size=2,
     must_stay_finite=frozenset({"train_loss"}),
     checkpoint_every=5,
+    checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
     logs=(
@@ -1893,6 +1922,10 @@ DELAY_ADD_ONLINE_EVALUATION = replace(
     checkpoint_every=0,
     samplers=(),
 )
+DELAY_ADD_ONLINE_TRIAL = Trial(
+    training=DELAY_ADD_ONLINE,
+    evaluation=DELAY_ADD_ONLINE_EVALUATION,
+)
 DELAY_ADD_SEQUENCES = Experiment(
     program=delay_add_sequences,
     feeds=(
@@ -1916,6 +1949,7 @@ DELAY_ADD_SEQUENCES = Experiment(
     prefetch_buffer_size=2,
     must_stay_finite=frozenset({"train_loss"}),
     checkpoint_every=25,
+    checkpoint_root=CHECKPOINT_ROOT,
     log_every=1,
     log_title="train",
     logs=(
@@ -1947,4 +1981,8 @@ DELAY_ADD_SEQUENCES_EVALUATION = replace(
     must_stay_finite=frozenset({"test_loss"}),
     checkpoint_every=0,
     samplers=(),
+)
+DELAY_ADD_SEQUENCES_TRIAL = Trial(
+    training=DELAY_ADD_SEQUENCES,
+    evaluation=DELAY_ADD_SEQUENCES_EVALUATION,
 )

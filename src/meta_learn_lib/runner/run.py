@@ -45,10 +45,17 @@ class Experiment[Y]:
     prefetch_buffer_size: int
     must_stay_finite: frozenset[str]
     checkpoint_every: int
+    checkpoint_root: str
     log_every: int
     log_title: str
     logs: tuple[LogTo, ...]
     samplers: tuple[Sampler, ...]
+
+
+@dataclass(frozen=True)
+class Trial[Y, Z]:
+    training: Experiment[Y]
+    evaluation: Experiment[Z]
 
 
 def looped[Y](experiment: Experiment[Y]) -> Term[tuple[()], Y]:

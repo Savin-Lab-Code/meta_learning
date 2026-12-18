@@ -28,7 +28,10 @@ def mapwise[V](f: Callable[[PMap[str, V]], PMap[str, V]]) -> Callable[[Env], Env
 def recordwise() -> Monoid[Env, Env]:
     def mappend(left: Env, right: Env) -> Env:
         return jax.tree.map(
-            lambda l, r: l.update_with(add_cotangents, r), left, right, is_leaf=lambda x: isinstance(x, pyrsistent.PMap)
+            lambda l, r: l.update_with(add_cotangents, dict(sorted(r.items()))),
+            left,
+            right,
+            is_leaf=lambda x: isinstance(x, pyrsistent.PMap),
         )
 
     return Monoid(mapwise(lambda _: pmap()), mappend)
@@ -36,7 +39,7 @@ def recordwise() -> Monoid[Env, Env]:
 
 def entries(e: Env) -> tuple[tuple[str, PyTree], ...]:
     maps = jax.tree.leaves(e, is_leaf=lambda x: isinstance(x, pyrsistent.PMap))
-    return tuple((name, value) for found in maps for name, value in found.items())
+    return tuple((name, value) for found in maps for name, value in sorted(found.items()))
 
 
 def names(e: Env) -> frozenset[str]:
@@ -53,7 +56,7 @@ def without_keys(names: frozenset[str]) -> Callable[[Env], Env]:
 
 def over_keys[V](names: frozenset[str], f: Callable[[V], V]) -> Callable[[Env], Env]:
     def chosen(m: PMap[str, V]) -> PMap[str, V]:
-        return pmap({k: f(v) if k in names else v for k, v in m.items()})
+        return pmap({k: f(v) if k in names else v for k, v in sorted(m.items())})
 
     return mapwise(chosen)
 
@@ -68,7 +71,10 @@ def add_noise(state: Env, sampler: SAMPLER, key: Callable[[str], PRNG]) -> Env:
 
     def random_like(values: PMap[str, PyTree]) -> PMap[str, PyTree]:
         return pmap(
-            {name: optax.tree_utils.tree_random_like(key(name), value, sample) for name, value in values.items()}
+            {
+                name: optax.tree_utils.tree_random_like(key(name), value, sample)
+                for name, value in sorted(values.items())
+            }
         )
 
     float_state = eqx.filter(state, eqx.is_inexact_array)
