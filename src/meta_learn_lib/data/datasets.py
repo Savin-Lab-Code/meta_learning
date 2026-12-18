@@ -96,6 +96,10 @@ class Cifar10(ImageFiles): ...
 
 
 @dataclass(frozen=True)
+class Cifar100(ImageFiles): ...
+
+
+@dataclass(frozen=True)
 class PriorDraws(Dataset):
     prior: Prior
     shape: tuple[int, ...]
@@ -292,6 +296,11 @@ def image_files(kind: FashionMnist, root: str) -> torchvision.datasets.VisionDat
 @overload
 def image_files(kind: Cifar10, root: str) -> torchvision.datasets.VisionDataset:
     return torchvision.datasets.CIFAR10(root=root, train=kind.train, download=True)
+
+
+@overload
+def image_files(kind: Cifar100, root: str) -> torchvision.datasets.VisionDataset:
+    return torchvision.datasets.CIFAR100(root=root, train=kind.train, download=True)
 
 
 @overload

@@ -1,0 +1,224 @@
+from dataclasses import replace
+import jax
+
+from ..choices.starters import Fresh, Start
+from ..choices.summaries import Values
+from ..data.feed import Feed
+from ..environment.learning_rule import LearningRule
+from ..environment.optimizer import Optimizer
+from ..environment.when import Always
+from ..language.layout import layout
+from ..language.term import Term
+from ..library.layers import observed
+from ..library.losses import log_labeled_mean, masked_mean
+from ..library.validation import validation
+from ..library.wiring import drop, log, seed
+from ..runner.run import Experiment
+from ..utility.util import prefixed
+from .names import LOSS, RESETS, TEST_LOSS, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
+
+
+def batched_loss[X, Y](
+    example: Term[X, Y],
+    mapped: frozenset[str],
+    size: int,
+    reduce: Term[Y, jax.Array],
+) -> Term[X, jax.Array]:
+    return example.batch(to_map=mapped, size=size) >> reduce >> log(LOSS)
+
+
+def held_out_pass[X, Y](
+    body: Term[X, Y],
+    trained: tuple[frozenset[str], Start],
+    to_reset: frozenset[str],
+    prng: str,
+    own: frozenset[str],
+    prefix: str,
+) -> Term[X, Y]:
+    return validation(
+        body=body,
+        trained=trained,
+        to_reset=to_reset,
+        prng=prng,
+    ).rename(
+        prefixed(
+            names=own,
+            prefix=prefix,
+        )
+    )
+
+
+def pooled_pass[X, Y](
+    body: Term[X, Y],
+    batches: int,
+    reduce: Term[Y, jax.Array],
+    trained: tuple[frozenset[str], Start],
+    to_reset: frozenset[str],
+    prng: str,
+    own: frozenset[str],
+    prefix: str,
+) -> Term[X, jax.Array]:
+    return (
+        validation(
+            body=body,
+            trained=trained,
+            to_reset=to_reset,
+            prng=prng,
+        ).scan(
+            to_scan=frozenset(layout(body)),
+            length=batches,
+        )
+        >> reduce
+        >> log(LOSS)
+    ).rename(
+        prefixed(
+            names=own,
+            prefix=prefix,
+        )
+    )
+
+
+def baseline(
+    training: Term[tuple[()], jax.Array],
+    validation: Term[tuple[()], jax.Array],
+    test: Term[tuple[()], jax.Array],
+    weights: frozenset[str],
+    carried: frozenset[str],
+    train_own: frozenset[str],
+    held_out_own: frozenset[str],
+    learner: Optimizer,
+) -> Term[tuple[()], tuple[()]]:
+    return (
+        held_out_pass(
+            body=test,
+            trained=(weights, Fresh()),
+            to_reset=carried,
+            prng=RESETS,
+            own=held_out_own,
+            prefix=TEST_PREFIX,
+        )
+        >> drop()
+        >> (training >> seed())
+        .learn(learner)
+        .reset(
+            to_reset=carried,
+            prng=RESETS,
+            when=Always(),
+        )
+        .rename(
+            prefixed(
+                names=train_own,
+                prefix=TRAIN_PREFIX,
+            )
+        )
+        >> held_out_pass(
+            body=validation,
+            trained=(weights, Fresh()),
+            to_reset=carried,
+            prng=RESETS,
+            own=held_out_own,
+            prefix=VALIDATION_PREFIX,
+        )
+        >> drop()
+    )
+
+
+def oho(
+    training: Term[tuple[()], jax.Array],
+    validation: Term[tuple[()], jax.Array],
+    test: Term[tuple[()], jax.Array],
+    weights: frozenset[str],
+    carried: frozenset[str],
+    train_own: frozenset[str],
+    held_out_own: frozenset[str],
+    targets: frozenset[str],
+    inner: Optimizer,
+    rule: LearningRule[tuple[()], tuple[()]],
+    after_step: Term[tuple[()], tuple[()]],
+    meta: Optimizer,
+) -> Term[tuple[()], tuple[()]]:
+    return (
+        held_out_pass(
+            body=test,
+            trained=(weights, Fresh()),
+            to_reset=carried,
+            prng=RESETS,
+            own=held_out_own,
+            prefix=TEST_PREFIX,
+        )
+        >> drop()
+        >> observed(
+            names=targets,
+            logs=(("hyperparameter", Values()),),
+        )
+        >> (training >> seed())
+        .learn(inner)
+        .gradient(rule)
+        .reset(
+            to_reset=carried,
+            prng=RESETS,
+            when=Always(),
+        )
+        .rename(
+            prefixed(
+                names=train_own,
+                prefix=TRAIN_PREFIX,
+            )
+        )
+        >> after_step
+        >> held_out_pass(
+            body=validation,
+            trained=(weights, Fresh()),
+            to_reset=carried,
+            prng=RESETS,
+            own=held_out_own,
+            prefix=VALIDATION_PREFIX,
+        )
+        >> seed()
+    ).learn(meta)
+
+
+def windowed_loss[X](losses: Term[X, tuple[jax.Array, jax.Array]]) -> Term[X, jax.Array]:
+    return losses >> log_labeled_mean(LOSS) >> masked_mean()
+
+
+def evaluated_once[Y, Z](
+    training: Experiment[Y],
+    program: Term[tuple[()], Z],
+    feed: Feed,
+) -> Experiment[Z]:
+    return replace(
+        training,
+        program=program,
+        feeds=(feed,),
+        steps_per_call=1,
+        calls=1,
+        must_stay_finite=frozenset({TEST_LOSS}),
+        checkpoint_every=0,
+        samplers=(),
+    )
+
+
+def whole_pool_test[X, Y](
+    example: Term[X, Y],
+    mapped: frozenset[str],
+    batch: int,
+    batches: int,
+    reduce: Term[Y, jax.Array],
+    weights: frozenset[str],
+    carried: frozenset[str],
+    own: frozenset[str],
+) -> Term[X, jax.Array]:
+    return pooled_pass(
+        body=example.batch(
+            to_map=mapped,
+            size=batch,
+        ),
+        batches=batches,
+        reduce=reduce,
+        trained=(weights, Fresh()),
+        to_reset=carried,
+        prng=RESETS,
+        own=own,
+        prefix=TEST_PREFIX,
+    )
