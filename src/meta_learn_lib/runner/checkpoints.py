@@ -1,7 +1,10 @@
 import json
 import os
+import shutil
+import tempfile
 from dataclasses import dataclass, replace
 from typing import overload
+import clearml
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -34,6 +37,27 @@ class FileCheckpoints(Checkpoints):
 @dataclass(frozen=True)
 class StartingFrom(Checkpoints):
     state: Env
+
+
+@dataclass(frozen=True)
+class FromScratch: ...
+
+
+@dataclass(frozen=True)
+class FromTask:
+    task: clearml.Task
+    artifact: str
+
+
+type FirstStart = FromScratch | FromTask
+
+
+@dataclass(frozen=True)
+class ClearmlCheckpoints(Checkpoints):
+    files: FileCheckpoints
+    task: clearml.Task
+    artifact: str
+    first_start: FirstStart
 
 
 def keys_to_data(state: Env) -> Env:
@@ -77,6 +101,16 @@ def save(place: StartingFrom, checkpoint: Checkpoint) -> None:
 
 
 @overload
+def save(place: ClearmlCheckpoints, checkpoint: Checkpoint) -> None:
+    save(place.files, checkpoint)
+    place.task.upload_artifact(
+        name=place.artifact,
+        artifact_object=place.files.directory,
+        wait_on_upload=True,
+    )
+
+
+@overload
 def save(place: Checkpoints, checkpoint: Checkpoint) -> None:
     raise TypeError(f"no way to save to {type(place).__name__}")
 
@@ -111,6 +145,30 @@ def latest(place: FileCheckpoints, fresh: Checkpoint) -> Checkpoint:
 def latest(place: StartingFrom, fresh: Checkpoint) -> Checkpoint:
     given = restrict_keys(names(fresh.state))(place.state)
     return replace(fresh, state=jax.tree.map(jnp.copy, keep_left(given, fresh.state)))
+
+
+@overload
+def latest(place: ClearmlCheckpoints, fresh: Checkpoint) -> Checkpoint:
+    def unpacked(task: clearml.Task, artifact: str, folder: str) -> Checkpoint:
+        archive = task.artifacts[artifact].get_local_copy(
+            extract_archive=False,
+            raise_on_error=True,
+            force_download=True,
+        )
+        shutil.unpack_archive(archive, folder)
+        return latest(FileCheckpoints(directory=folder), fresh)
+
+    on_disk = latest(place.files, fresh)
+    if on_disk is not fresh:
+        return on_disk
+    if place.artifact in place.task.artifacts:
+        return unpacked(place.task, place.artifact, place.files.directory)
+    match place.first_start:
+        case FromScratch():
+            return fresh
+        case FromTask(task, artifact):
+            with tempfile.TemporaryDirectory() as folder:
+                return replace(fresh, state=unpacked(task, artifact, folder).state)
 
 
 @overload

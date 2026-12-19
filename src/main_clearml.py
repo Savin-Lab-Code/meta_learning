@@ -9,7 +9,7 @@ import jax
 from omegaconf import MISSING, DictConfig, OmegaConf
 
 from meta_learn_lib import configs
-from meta_learn_lib.runner.checkpoints import FileCheckpoints
+from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
 from meta_learn_lib.logs.logs import logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
@@ -22,6 +22,7 @@ class Args:
     jitter: bool
     queue: str | None
     draft: bool
+    start_from: str | None
 
 
 @dataclass
@@ -45,6 +46,7 @@ store_knobs(
             jitter=True,
             queue=None,
             draft=False,
+            start_from=None,
         ),
         "slurm": SlurmParams(
             memory="16GB",
@@ -100,7 +102,17 @@ def main(config: DictConfig) -> None:
     if config.args.queue is not None or config.args.draft:
         task.execute_remotely(queue_name=config.args.queue, clone=False, exit_process=True)
 
-    checkpoints = FileCheckpoints(directory=os.path.join(trial.training.checkpoint_root, task.id))
+    checkpoints = ClearmlCheckpoints(
+        files=FileCheckpoints(directory=os.path.join(trial.training.checkpoint_root, task.id)),
+        task=task,
+        artifact="checkpoint",
+        first_start=FromScratch()
+        if config.args.start_from is None
+        else FromTask(
+            task=clearml.Task.get_task(task_id=config.args.start_from),
+            artifact="checkpoint",
+        ),
+    )
     print(f"Run id {task.id}.")
     with logging_to(trial.training.logs, task.id, trial.training.log_title) as logging:
         trained = run(trial.training, checkpoints, logging)
