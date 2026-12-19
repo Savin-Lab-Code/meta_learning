@@ -6,7 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import cast, overload
-
+import clearml
 import h5py
 import numpy as np
 from matplotlib.figure import Figure
@@ -63,6 +63,11 @@ class Hdf5Log(LogTo):
 @dataclass(frozen=True)
 class MatplotlibLog(LogTo):
     directory: str
+
+
+@dataclass(frozen=True)
+class ClearmlLog(LogTo):
+    task: clearml.Task
 
 
 def series_of(name: str, logged: np.ndarray) -> dict[str, np.ndarray]:
@@ -228,9 +233,38 @@ def matplotlib_sink(directory: str) -> Generator[Sink]:
             figure.savefig(file_for(label), dpi=150, bbox_inches="tight")
 
 
+@contextlib.contextmanager
+def clearml_sink(task: clearml.Task, title: str) -> Generator[Sink]:
+    logger = task.get_logger()
+
+    def write(table: Scalars) -> None:
+        for label, column in table.values.items():
+            for iteration, value in zip(table.iterations, column):
+                if np.isfinite(value):
+                    logger.report_scalar(title=label, series=title, value=float(value), iteration=int(iteration))
+
+    def show(picture: Picture) -> None:
+        logger.report_image(
+            title=picture.title,
+            series=picture.series,
+            iteration=picture.iteration,
+            image=(np.clip(height_width_channels(picture.pixels), 0.0, 1.0) * 255).astype(np.uint8),
+        )
+
+    try:
+        yield Sink(scalars=write, picture=show)
+    finally:
+        logger.flush()
+
+
 @overload
 def opened(kind: ConsoleLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Sink]:
     return console_sink(title)
+
+
+@overload
+def opened(kind: ClearmlLog, run_id: str, title: str) -> contextlib.AbstractContextManager[Sink]:
+    return clearml_sink(kind.task, title)
 
 
 @overload

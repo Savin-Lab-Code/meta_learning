@@ -14,7 +14,7 @@ from omegaconf import MISSING, DictConfig, OmegaConf
 
 from meta_learn_lib import configs
 from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
-from meta_learn_lib.logs.logs import logging_to
+from meta_learn_lib.logs.logs import ClearmlLog, logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
 
@@ -25,6 +25,7 @@ class Args:
     project: str
     name: str | None
     jitter: bool
+    live_curves: bool
     queue: str | None
     draft: bool
     config_id: str | None
@@ -53,6 +54,7 @@ store_knobs(
             project="temp",
             name=None,
             jitter=True,
+            live_curves=True,
             queue=None,
             draft=False,
             config_id=None,
@@ -185,7 +187,8 @@ def main(typed_config: DictConfig) -> None:
         ),
     )
     print(f"Run id {task.id}.")
-    with logging_to(trial.training.logs, task.id, trial.training.log_title) as logging:
+    logs = (*trial.training.logs, ClearmlLog(task=task)) if config.args.live_curves else trial.training.logs
+    with logging_to(logs, task.id, trial.training.log_title) as logging:
         trained = run(trial.training, checkpoints, logging)
         evaluate(trial.evaluation, trained, logging)
 
