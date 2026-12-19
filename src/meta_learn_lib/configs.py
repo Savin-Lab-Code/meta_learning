@@ -5,6 +5,7 @@ from .blocks.classifiers import *
 from .blocks.data import *
 from .blocks.delay_add import *
 from .blocks.feedforward import *
+from .blocks.inner_steps import *
 from .blocks.inputs import *
 from .blocks.memscan import *
 from .blocks.names import *
@@ -147,6 +148,7 @@ oho_rnn32 = oho(
     test_own=RNN32_OWN,
     targets=RNN32_META_TARGETS,
     inner=rnn32_inner,
+    inner_steps=Once(),
     rule=finite_difference(
         rule=changed(
             rule=rtrl(
@@ -503,6 +505,7 @@ oho_vae = oho(
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
     inner=vae_oho_inner,
+    inner_steps=Once(),
     rule=finite_difference(
         rule=changed(
             rule=rtrl(
@@ -770,6 +773,7 @@ oho_sos = oho(
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
     inner=sos_oho_inner,
+    inner_steps=Once(),
     rule=finite_difference(
         rule=changed(
             rule=rtrl(

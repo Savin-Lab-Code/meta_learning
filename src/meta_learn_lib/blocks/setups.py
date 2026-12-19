@@ -15,6 +15,7 @@ from ..library.validation import validation
 from ..library.wiring import drop, log, seed
 from ..runner.run import Experiment
 from ..utility.util import prefixed
+from .inner_steps import InnerSteps, Once, Repeated
 from .names import LOSS, RESETS, TEST_LOSS, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
 
@@ -139,10 +140,46 @@ def oho(
     test_own: frozenset[str],
     targets: frozenset[str],
     inner: Optimizer,
+    inner_steps: InnerSteps,
     rule: LearningRule[tuple[()], tuple[()]],
     after_step: Term[tuple[()], tuple[()]],
     meta: Optimizer,
 ) -> Term[tuple[()], tuple[()]]:
+    learned = (training >> seed()).learn(inner)
+    match inner_steps:
+        case Once():
+            tracked = (
+                learned.gradient(rule)
+                .reset(
+                    to_reset=train_to_reset,
+                    prng=RESETS,
+                    when=Always(),
+                )
+                .rename(
+                    prefixed(
+                        names=train_own,
+                        prefix=TRAIN_PREFIX,
+                    )
+                )
+            )
+        case Repeated(times):
+            restarted = learned.reset(
+                to_reset=train_to_reset,
+                prng=RESETS,
+                when=Always(),
+            ).rename(
+                prefixed(
+                    names=train_own,
+                    prefix=TRAIN_PREFIX,
+                )
+            )
+            tracked = (
+                restarted.scan(
+                    to_scan=frozenset(layout(restarted)),
+                    length=times,
+                ).gradient(rule)
+                >> drop()
+            )
     return (
         held_out_pass(
             body=test,
@@ -157,20 +194,7 @@ def oho(
             names=targets,
             logs=(("hyperparameter", Values()),),
         )
-        >> (training >> seed())
-        .learn(inner)
-        .gradient(rule)
-        .reset(
-            to_reset=train_to_reset,
-            prng=RESETS,
-            when=Always(),
-        )
-        .rename(
-            prefixed(
-                names=train_own,
-                prefix=TRAIN_PREFIX,
-            )
-        )
+        >> tracked
         >> after_step
         >> held_out_pass(
             body=validation,
