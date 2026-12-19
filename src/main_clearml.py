@@ -2,6 +2,7 @@ import os
 import random
 import string
 import time
+from dataclasses import dataclass
 import clearml
 import hydra
 import jax
@@ -13,6 +14,18 @@ from meta_learn_lib.logs.logs import logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
 
+
+@dataclass
+class SlurmParams:
+    memory: str
+    time: str
+    cpu: int
+    gpu: int
+    log_dir: str
+    skip_python_env_install: bool
+    comment: str
+
+
 store_knobs(
     configs=configs,
     name="knobs",
@@ -22,15 +35,15 @@ store_knobs(
         "jitter": True,
         "queue": None,
         "draft": False,
-        "slurm": {
-            "memory": "16GB",
-            "time": "03:00:00",
-            "cpu": 4,
-            "gpu": 1,
-            "log_dir": "/scratch/wlp9800/logs",
-            "skip_python_env_install": True,
-            "comment": "preemption=yes;requeue=true",
-        },
+        "slurm": SlurmParams(
+            memory="16GB",
+            time="03:00:00",
+            cpu=4,
+            gpu=1,
+            log_dir="/scratch/wlp9800/logs",
+            skip_python_env_install=True,
+            comment="preemption=yes;requeue=true",
+        ),
     },
 )
 
