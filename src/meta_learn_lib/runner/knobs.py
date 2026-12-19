@@ -127,7 +127,8 @@ def expression_of(knob: Knobs) -> ast.expr:
 
 
 def replacements(node: ast.AST, scope: Mapping[str, Any], wanted: Knobs) -> dict[int, ast.expr]:
-    if leaf_of(node) is not None:
+    whole_spot = not isinstance(wanted, dict) and isinstance(tree_of(node, scope), dict)
+    if leaf_of(node) is not None or whole_spot:
         return {id(node): expression_of(wanted)}
     members = members_of(node, scope)
     if [key for key, member in members] == [""]:
