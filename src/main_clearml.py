@@ -6,13 +6,22 @@ from dataclasses import dataclass
 import clearml
 import hydra
 import jax
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import MISSING, DictConfig, OmegaConf
 
 from meta_learn_lib import configs
 from meta_learn_lib.runner.checkpoints import FileCheckpoints
 from meta_learn_lib.logs.logs import logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs
 from meta_learn_lib.runner.run import evaluate, run
+
+
+@dataclass
+class Args:
+    cache_dir: str
+    project: str
+    jitter: bool
+    queue: str | None
+    draft: bool
 
 
 @dataclass
@@ -30,11 +39,13 @@ store_knobs(
     configs=configs,
     name="knobs",
     also={
-        "cache_dir": "???",
-        "project": "temp",
-        "jitter": True,
-        "queue": None,
-        "draft": False,
+        "args": Args(
+            cache_dir=MISSING,
+            project="temp",
+            jitter=True,
+            queue=None,
+            draft=False,
+        ),
         "slurm": SlurmParams(
             memory="16GB",
             time="03:00:00",
@@ -50,18 +61,18 @@ store_knobs(
 
 @hydra.main(version_base=None, config_path=None, config_name="knobs")
 def main(config: DictConfig) -> None:
-    jax.config.update("jax_compilation_cache_dir", os.path.expanduser(config.cache_dir))
+    jax.config.update("jax_compilation_cache_dir", os.path.expanduser(config.args.cache_dir))
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)
 
-    if config.queue is not None and config.draft:
+    if config.args.queue is not None and config.args.draft:
         raise ValueError("queue sends the task to run, draft only makes it: give one of the two")
     trial = trial_with_knobs(configs=configs, config=config)
-    if config.jitter:
+    if config.args.jitter:
         time.sleep(random.Random().uniform(1, 60))
 
     task = clearml.Task.init(
-        project_name=config.project,
+        project_name=config.args.project,
         task_name="".join(random.choices(string.ascii_lowercase + string.digits, k=8)),
         task_type=clearml.TaskTypes.training,
         auto_resource_monitoring=False,
@@ -86,8 +97,8 @@ def main(config: DictConfig) -> None:
         continue_last_task=0,
     )
     task.connect(OmegaConf.to_container(config.slurm), name="slurm")
-    if config.queue is not None or config.draft:
-        task.execute_remotely(queue_name=config.queue, clone=False, exit_process=True)
+    if config.args.queue is not None or config.args.draft:
+        task.execute_remotely(queue_name=config.args.queue, clone=False, exit_process=True)
 
     checkpoints = FileCheckpoints(directory=os.path.join(trial.training.checkpoint_root, task.id))
     print(f"Run id {task.id}.")
