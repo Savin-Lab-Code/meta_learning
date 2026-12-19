@@ -9,7 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from ..data.feed import Feed, dataloader
+from ..data.streams import DataStream, dataloader
 from ..environment.env import Env
 from ..environment.record import fold, recordwise
 from ..language.build import build
@@ -26,7 +26,7 @@ from ..reports.reports import Reporter, report
 @dataclass(frozen=True)
 class Sampler:
     program: Term[tuple[()], tuple[()]]
-    feeds: tuple[Feed, ...]
+    streams: tuple[DataStream, ...]
     every: int
     new_draws_each_time: bool
     reporter: Reporter
@@ -35,7 +35,7 @@ class Sampler:
 @dataclass(frozen=True)
 class Experiment[Y]:
     program: Term[tuple[()], Y]
-    feeds: tuple[Feed, ...]
+    streams: tuple[DataStream, ...]
     root: str
     steps_per_call: int
     calls: int
@@ -68,7 +68,7 @@ def prepared[Y](experiment: Experiment[Y]) -> tuple[Env, Env, grain.IterDataset[
     parameters, start_state = init_and_start(whole, PRNG(jax.random.key(parameter_seed)))
     loader = dataloader(
         layouts=layout(whole),
-        feeds=experiment.feeds,
+        streams=experiment.streams,
         root=experiment.root,
         global_seed=experiment.global_seed,
         loader_seed=experiment.loader_seed,
@@ -122,7 +122,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
         return replace(
             experiment,
             program=sampler.program,
-            feeds=sampler.feeds,
+            streams=sampler.streams,
             steps_per_call=1,
             calls=1,
             global_seed=global_seed,

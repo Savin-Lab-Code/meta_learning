@@ -12,7 +12,7 @@ from ..data.constants import (
     MNIST_STD,
 )
 from ..data.datasets import ImageFiles, Normalize
-from ..data.feed import Feed
+from ..data.streams import DataStream
 from ..data.pools import Examples, Part, Pool, Split
 from .names import TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
@@ -22,27 +22,27 @@ CIFAR10_NORMALIZED = Normalize(mean=CIFAR10_MEAN, std=CIFAR10_STD)
 CIFAR100_NORMALIZED = Normalize(mean=CIFAR100_MEAN, std=CIFAR100_STD)
 
 
-def three_feeds(
+def three_streams(
     train: Pool,
     validation: Pool,
     test: Pool,
     shuffle: bool,
     padding: Mapping[str, float],
-) -> tuple[Feed, ...]:
+) -> tuple[DataStream, ...]:
     return (
-        Feed(
+        DataStream(
             pool=train,
             prefix=TRAIN_PREFIX,
             shuffle=shuffle,
             padding=padding,
         ),
-        Feed(
+        DataStream(
             pool=validation,
             prefix=VALIDATION_PREFIX,
             shuffle=shuffle,
             padding=padding,
         ),
-        Feed(
+        DataStream(
             pool=test,
             prefix=TEST_PREFIX,
             shuffle=shuffle,
@@ -58,7 +58,7 @@ def train_validation_test(
     test_size: int,
     seed: int,
     padding: Mapping[str, float],
-) -> tuple[Feed, ...]:
+) -> tuple[DataStream, ...]:
     cut_in_two = Split(
         of=train_and_validation,
         sizes=sizes,
@@ -69,7 +69,7 @@ def train_validation_test(
         sizes=(test_size,),
         seed=seed,
     )
-    return three_feeds(
+    return three_streams(
         train=Part(split=cut_in_two, number=0),
         validation=Part(split=cut_in_two, number=1),
         test=Part(split=cut_to_size, number=0),
@@ -78,14 +78,14 @@ def train_validation_test(
     )
 
 
-def image_file_feeds(
+def image_file_streams(
     dataset: ImageFiles,
     names: tuple[str, ...],
     sizes: tuple[int, int],
     test_size: int,
     seed: int,
     padding: Mapping[str, float],
-) -> tuple[Feed, ...]:
+) -> tuple[DataStream, ...]:
     return train_validation_test(
         train_and_validation=Examples(dataset=dataset, names=names),
         test=Examples(dataset=replace(dataset, train=False), names=names),

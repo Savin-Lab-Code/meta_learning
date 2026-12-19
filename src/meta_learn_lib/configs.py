@@ -25,7 +25,7 @@ from .choices.step_changes import *
 from .choices.summaries import *
 from .data.constants import *
 from .data.datasets import *
-from .data.feed import *
+from .data.streams import *
 from .data.pools import *
 from .environment.when import *
 from .library.layers import *
@@ -200,7 +200,7 @@ rnn32_train_data = Mnist(
     cut=Patches(height=1, width=RNN32_COLUMNS),
     spurious_pixel=False,
 )
-rnn32_train_feed, rnn32_validation_feed, rnn32_test_feed = image_file_feeds(
+rnn32_train_stream, rnn32_validation_stream, rnn32_test_stream = image_file_streams(
     dataset=rnn32_train_data,
     names=("x", "tgt"),
     sizes=(50_000, 10_000),
@@ -210,7 +210,7 @@ rnn32_train_feed, rnn32_validation_feed, rnn32_test_feed = image_file_feeds(
 )
 OHO_RNN32 = Experiment(
     program=oho_rnn32,
-    feeds=(rnn32_train_feed, rnn32_validation_feed, rnn32_test_feed),
+    streams=(rnn32_train_stream, rnn32_validation_stream, rnn32_test_stream),
     root=DATA_ROOT,
     steps_per_call=500,
     calls=100,
@@ -247,7 +247,7 @@ OHO_RNN32 = Experiment(
 OHO_RNN32_EVALUATION = evaluated_once(
     training=OHO_RNN32,
     program=rnn32_evaluated,
-    feed=rnn32_test_feed,
+    stream=rnn32_test_stream,
 )
 OHO_RNN32_TRIAL = Trial(
     training=OHO_RNN32,
@@ -337,7 +337,7 @@ vae_train_data = Mnist(
     cut=Whole(),
     spurious_pixel=False,
 )
-vae_train_feed, vae_validation_feed, vae_test_feed = image_file_feeds(
+vae_train_stream, vae_validation_stream, vae_test_stream = image_file_streams(
     dataset=vae_train_data,
     names=("image", "label"),
     sizes=(50_000, 10_000),
@@ -347,7 +347,7 @@ vae_train_feed, vae_validation_feed, vae_test_feed = image_file_feeds(
 )
 VAE_BASELINE = Experiment(
     program=vae_baseline,
-    feeds=(vae_train_feed, vae_validation_feed, vae_test_feed),
+    streams=(vae_train_stream, vae_validation_stream, vae_test_stream),
     root=DATA_ROOT,
     steps_per_call=50,
     calls=2_000,
@@ -377,7 +377,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
-            pool=vae_train_feed.pool,
+            pool=vae_train_stream.pool,
             title="train_vae_latent",
             padding=VAE_PADDING,
             every=10,
@@ -386,7 +386,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
-            pool=vae_validation_feed.pool,
+            pool=vae_validation_stream.pool,
             title="val_vae_latent",
             padding=VAE_PADDING,
             every=10,
@@ -395,7 +395,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
-            pool=vae_test_feed.pool,
+            pool=vae_test_stream.pool,
             title="test_vae_latent",
             padding=VAE_PADDING,
             every=10,
@@ -421,7 +421,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=vae_train_feed.pool,
+            pool=vae_train_stream.pool,
             title="train_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
@@ -431,7 +431,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=vae_validation_feed.pool,
+            pool=vae_validation_stream.pool,
             title="val_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
@@ -441,7 +441,7 @@ VAE_BASELINE = Experiment(
             latent=VAE_LATENT,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=vae_test_feed.pool,
+            pool=vae_test_stream.pool,
             title="test_disentanglement",
             metrics={"tc": GaussianTotalCorrelation()},
             padding=VAE_PADDING,
@@ -452,7 +452,7 @@ VAE_BASELINE = Experiment(
 VAE_BASELINE_EVALUATION = evaluated_once(
     training=VAE_BASELINE,
     program=vae_evaluated,
-    feed=vae_test_feed,
+    stream=vae_test_stream,
 )
 VAE_BASELINE_TRIAL = Trial(
     training=VAE_BASELINE,
@@ -582,7 +582,7 @@ sos_test_data = replace(
     centers=Everywhere(count=VAE_TEST_POOL),
     seed=2,
 )
-sos_train_feed, sos_validation_feed, sos_test_feed = three_feeds(
+sos_train_stream, sos_validation_stream, sos_test_stream = three_streams(
     train=Examples(dataset=sos_train_data, names=("image", "label")),
     validation=Examples(dataset=sos_validation_data, names=("image", "label")),
     test=Examples(dataset=sos_test_data, names=("image", "label")),
@@ -618,7 +618,7 @@ sos_baseline = baseline(
 SOS_BASELINE = replace(
     VAE_BASELINE,
     program=sos_baseline,
-    feeds=(sos_train_feed, sos_validation_feed, sos_test_feed),
+    streams=(sos_train_stream, sos_validation_stream, sos_test_stream),
     calls=1_000,
     log_title="sos_baseline",
     samplers=(
@@ -634,7 +634,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
-            pool=sos_train_feed.pool,
+            pool=sos_train_stream.pool,
             title="train_vae_latent",
             padding=SOS_PADDING,
             every=10,
@@ -643,7 +643,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
-            pool=sos_validation_feed.pool,
+            pool=sos_validation_stream.pool,
             title="val_vae_latent",
             padding=SOS_PADDING,
             every=10,
@@ -652,7 +652,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
-            pool=sos_test_feed.pool,
+            pool=sos_test_stream.pool,
             title="test_vae_latent",
             padding=SOS_PADDING,
             every=10,
@@ -675,7 +675,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=sos_train_feed.pool,
+            pool=sos_train_stream.pool,
             title="train_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
@@ -685,7 +685,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=sos_validation_feed.pool,
+            pool=sos_validation_stream.pool,
             title="val_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
@@ -695,7 +695,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
-            pool=sos_test_feed.pool,
+            pool=sos_test_stream.pool,
             title="test_disentanglement",
             metrics=SOS_DISENTANGLEMENT_METRICS,
             padding=SOS_PADDING,
@@ -713,7 +713,7 @@ SOS_BASELINE = replace(
             latent=VAE_LATENT,
             pairs=VAE_INTERPOLATION_PAIRS,
             steps=VAE_INTERPOLATION_STEPS,
-            pool=sos_train_feed.pool,
+            pool=sos_train_stream.pool,
             pixels=Raw(),
             padding=SOS_PADDING,
             every=10,
@@ -722,7 +722,7 @@ SOS_BASELINE = replace(
 )
 SOS_BASELINE_EVALUATION = replace(
     VAE_BASELINE_EVALUATION,
-    feeds=(sos_test_feed,),
+    streams=(sos_test_stream,),
     log_title="sos_baseline",
 )
 SOS_BASELINE_TRIAL = Trial(
@@ -909,7 +909,7 @@ memscan_train_data = Mnist(
     cut=Whole(),
     spurious_pixel=False,
 )
-memscan_train_feed, memscan_validation_feed, memscan_test_feed = image_file_feeds(
+memscan_train_stream, memscan_validation_stream, memscan_test_stream = image_file_streams(
     dataset=memscan_train_data,
     names=("x", "tgt"),
     sizes=(50_000, 10_000),
@@ -919,7 +919,7 @@ memscan_train_feed, memscan_validation_feed, memscan_test_feed = image_file_feed
 )
 MEMSCAN_TINY = Experiment(
     program=memscan_tiny,
-    feeds=(memscan_train_feed, memscan_validation_feed, memscan_test_feed),
+    streams=(memscan_train_stream, memscan_validation_stream, memscan_test_stream),
     root=DATA_ROOT,
     steps_per_call=500,
     calls=15,
@@ -938,7 +938,7 @@ MEMSCAN_TINY = Experiment(
 MEMSCAN_TINY_EVALUATION = evaluated_once(
     training=MEMSCAN_TINY,
     program=memscan_evaluated,
-    feed=memscan_test_feed,
+    stream=memscan_test_stream,
 )
 MEMSCAN_TINY_TRIAL = Trial(
     training=MEMSCAN_TINY,
@@ -1052,7 +1052,7 @@ delay_add_online_data = DelayAdd(
     mask_value=LABEL_MASK,
     seed=0,
 )
-delay_add_online_feeds = three_feeds(
+delay_add_online_streams = three_streams(
     train=Examples(dataset=delay_add_online_data, names=("x", "y")),
     validation=Examples(dataset=replace(delay_add_online_data, seed=2), names=("x", "y")),
     test=Examples(dataset=replace(delay_add_online_data, seed=1), names=("x", "y")),
@@ -1061,7 +1061,7 @@ delay_add_online_feeds = three_feeds(
 )
 DELAY_ADD_ONLINE = Experiment(
     program=delay_add_online,
-    feeds=delay_add_online_feeds,
+    streams=delay_add_online_streams,
     root=DATA_ROOT,
     steps_per_call=250,
     calls=25,
@@ -1083,7 +1083,7 @@ DELAY_ADD_ONLINE = Experiment(
 DELAY_ADD_ONLINE_EVALUATION = evaluated_once(
     training=DELAY_ADD_ONLINE,
     program=delay_add_online_tested,
-    feed=Feed(
+    stream=DataStream(
         pool=Examples(
             dataset=replace(
                 delay_add_online_data,
@@ -1199,7 +1199,7 @@ delay_add_sequence_test_data = replace(
     count=DELAY_ADD_TEST_SEQUENCES,
     seed=1,
 )
-delay_add_sequence_feeds = three_feeds(
+delay_add_sequence_streams = three_streams(
     train=WithStarts(
         of=Examples(dataset=delay_add_sequence_data, names=("x", "y")),
         along="x",
@@ -1220,7 +1220,7 @@ delay_add_sequence_feeds = three_feeds(
 )
 DELAY_ADD_SEQUENCES = Experiment(
     program=delay_add_sequences,
-    feeds=delay_add_sequence_feeds,
+    streams=delay_add_sequence_streams,
     root=DATA_ROOT,
     steps_per_call=70,
     calls=100,
@@ -1242,7 +1242,7 @@ DELAY_ADD_SEQUENCES = Experiment(
 DELAY_ADD_SEQUENCES_EVALUATION = evaluated_once(
     training=DELAY_ADD_SEQUENCES,
     program=delay_add_sequences_tested,
-    feed=Feed(
+    stream=DataStream(
         pool=Examples(dataset=delay_add_sequence_test_data, names=("x", "y")),
         prefix=TEST_PREFIX,
         shuffle=False,
@@ -1343,7 +1343,7 @@ mlp_train_data = Mnist(
     cut=Whole(),
     spurious_pixel=False,
 )
-mlp_train_feed, mlp_validation_feed, mlp_test_feed = image_file_feeds(
+mlp_train_stream, mlp_validation_stream, mlp_test_stream = image_file_streams(
     dataset=mlp_train_data,
     names=("x", "tgt"),
     sizes=(50_000, 10_000),
@@ -1353,7 +1353,7 @@ mlp_train_feed, mlp_validation_feed, mlp_test_feed = image_file_feeds(
 )
 MLP_BASELINE = Experiment(
     program=mlp_baseline,
-    feeds=(mlp_train_feed, mlp_validation_feed, mlp_test_feed),
+    streams=(mlp_train_stream, mlp_validation_stream, mlp_test_stream),
     root=DATA_ROOT,
     steps_per_call=500,
     calls=10,
@@ -1375,7 +1375,7 @@ MLP_BASELINE = Experiment(
 MLP_BASELINE_EVALUATION = evaluated_once(
     training=MLP_BASELINE,
     program=mlp_evaluated,
-    feed=mlp_test_feed,
+    stream=mlp_test_stream,
 )
 MLP_BASELINE_TRIAL = Trial(
     training=MLP_BASELINE,

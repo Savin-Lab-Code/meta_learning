@@ -3,7 +3,7 @@ import jax
 
 from ..choices.starters import Fresh, Start
 from ..choices.summaries import Values
-from ..data.feed import Feed
+from ..data.streams import DataStream
 from ..environment.learning_rule import LearningRule
 from ..environment.optimizer import Optimizer
 from ..environment.when import Always
@@ -215,12 +215,12 @@ def windowed_loss[X](losses: Term[X, tuple[jax.Array, jax.Array]]) -> Term[X, ja
 def evaluated_once[Y, Z](
     training: Experiment[Y],
     program: Term[tuple[()], Z],
-    feed: Feed,
+    stream: DataStream,
 ) -> Experiment[Z]:
     return replace(
         training,
         program=program,
-        feeds=(feed,),
+        streams=(stream,),
         steps_per_call=1,
         calls=1,
         must_stay_finite=frozenset({TEST_LOSS}),

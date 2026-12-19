@@ -8,7 +8,7 @@ from ..choices.priors import GaussianPrior
 from ..choices.reductions import PerExample
 from ..choices.starters import Fresh
 from ..data.datasets import Grid, Pixels, PriorDraws, Quantile
-from ..data.feed import Feed
+from ..data.streams import DataStream
 from ..data.pools import Examples, Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import bias, conv2d, conv_transpose2d, gaussian_sample, linear, norm, source, weighted
@@ -186,8 +186,8 @@ def vae_prior_sampler(
             own=frozenset({"z", "prediction", RESETS}),
             prefix="prior_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Examples(
                     dataset=PriorDraws(
                         prior=prior,
@@ -237,8 +237,8 @@ def vae_latent_sampler(
             own=frozenset({"image", "label", "prediction", RESETS}),
             prefix="latent_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Part(
                     split=Split(
                         of=pool,
@@ -289,8 +289,8 @@ def vae_grid_sampler(
             own=frozenset({"z", "prediction", "point", RESETS}),
             prefix="grid_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Examples(
                     dataset=Grid(
                         dimensions=latent,
@@ -371,14 +371,14 @@ def vae_interpolation_sampler(
             own=frozenset({"from_image", "to_image", "prediction", RESETS}),
             prefix="interp_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Part(split=ends, number=0),
                 prefix="interp_from_",
                 shuffle=False,
                 padding=padding,
             ),
-            Feed(
+            DataStream(
                 pool=Part(split=ends, number=1),
                 prefix="interp_to_",
                 shuffle=False,
@@ -423,8 +423,8 @@ def vae_disentanglement_sampler(
             own=frozenset({"image", "label", "prediction", RESETS}),
             prefix="codes_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Part(
                     split=Split(
                         of=pool,
@@ -473,8 +473,8 @@ def vae_deformation_sampler(
             own=frozenset({"image", "label", "prediction", RESETS}),
             prefix="deform_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=pool,
                 prefix="deform_",
                 shuffle=False,

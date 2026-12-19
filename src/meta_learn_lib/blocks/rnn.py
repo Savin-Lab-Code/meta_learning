@@ -5,7 +5,7 @@ from ..choices.activations import Softmax, Tanh, activation
 from ..choices.initializers import Constant, Zeros
 from ..choices.norms import NoNorm
 from ..choices.starters import Fresh, Stored
-from ..data.feed import Feed
+from ..data.streams import DataStream
 from ..data.pools import Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import gru, lstm, rnn
@@ -117,8 +117,8 @@ def row_trace_sampler(
             own=carried | {name, "prediction", RESETS},
             prefix="trace_",
         ),
-        feeds=(
-            Feed(
+        streams=(
+            DataStream(
                 pool=Part(
                     split=Split(
                         of=pool,
