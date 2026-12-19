@@ -83,25 +83,28 @@ def baseline(
     validation: Term[tuple[()], jax.Array],
     test: Term[tuple[()], jax.Array],
     weights: frozenset[str],
-    carried: frozenset[str],
+    train_to_reset: frozenset[str],
+    validation_to_reset: frozenset[str],
+    test_to_reset: frozenset[str],
     train_own: frozenset[str],
-    held_out_own: frozenset[str],
+    validation_own: frozenset[str],
+    test_own: frozenset[str],
     learner: Optimizer,
 ) -> Term[tuple[()], tuple[()]]:
     return (
         held_out_pass(
             body=test,
             trained=(weights, Fresh()),
-            to_reset=carried,
+            to_reset=test_to_reset,
             prng=RESETS,
-            own=held_out_own,
+            own=test_own,
             prefix=TEST_PREFIX,
         )
         >> drop()
         >> (training >> seed())
         .learn(learner)
         .reset(
-            to_reset=carried,
+            to_reset=train_to_reset,
             prng=RESETS,
             when=Always(),
         )
@@ -114,9 +117,9 @@ def baseline(
         >> held_out_pass(
             body=validation,
             trained=(weights, Fresh()),
-            to_reset=carried,
+            to_reset=validation_to_reset,
             prng=RESETS,
-            own=held_out_own,
+            own=validation_own,
             prefix=VALIDATION_PREFIX,
         )
         >> drop()
@@ -128,9 +131,12 @@ def oho(
     validation: Term[tuple[()], jax.Array],
     test: Term[tuple[()], jax.Array],
     weights: frozenset[str],
-    carried: frozenset[str],
+    train_to_reset: frozenset[str],
+    validation_to_reset: frozenset[str],
+    test_to_reset: frozenset[str],
     train_own: frozenset[str],
-    held_out_own: frozenset[str],
+    validation_own: frozenset[str],
+    test_own: frozenset[str],
     targets: frozenset[str],
     inner: Optimizer,
     rule: LearningRule[tuple[()], tuple[()]],
@@ -141,9 +147,9 @@ def oho(
         held_out_pass(
             body=test,
             trained=(weights, Fresh()),
-            to_reset=carried,
+            to_reset=test_to_reset,
             prng=RESETS,
-            own=held_out_own,
+            own=test_own,
             prefix=TEST_PREFIX,
         )
         >> drop()
@@ -155,7 +161,7 @@ def oho(
         .learn(inner)
         .gradient(rule)
         .reset(
-            to_reset=carried,
+            to_reset=train_to_reset,
             prng=RESETS,
             when=Always(),
         )
@@ -169,9 +175,9 @@ def oho(
         >> held_out_pass(
             body=validation,
             trained=(weights, Fresh()),
-            to_reset=carried,
+            to_reset=validation_to_reset,
             prng=RESETS,
-            own=held_out_own,
+            own=validation_own,
             prefix=VALIDATION_PREFIX,
         )
         >> seed()
@@ -206,7 +212,7 @@ def whole_pool_test[X, Y](
     batches: int,
     reduce: Term[Y, jax.Array],
     weights: frozenset[str],
-    carried: frozenset[str],
+    to_reset: frozenset[str],
     own: frozenset[str],
 ) -> Term[X, jax.Array]:
     return pooled_pass(
@@ -217,7 +223,7 @@ def whole_pool_test[X, Y](
         batches=batches,
         reduce=reduce,
         trained=(weights, Fresh()),
-        to_reset=carried,
+        to_reset=to_reset,
         prng=RESETS,
         own=own,
         prefix=TEST_PREFIX,
