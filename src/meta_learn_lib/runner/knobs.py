@@ -212,10 +212,13 @@ def typed(knobs: Knobs) -> Any:
             return {key: typed(value) for key, value in knobs.items()}
 
 
-def store_knobs(configs: ModuleType, name: str, also: Mapping[str, object]) -> None:
-    knobs = knobs_of(configs)
-    if taken := knobs.keys() & {"defaults", "hydra", "trial", *also}:
+def store_knobs(configs: ModuleType, name: str, also: Mapping[str, object], changed: Mapping[str, Knobs]) -> None:
+    written = knobs_of(configs)
+    if taken := written.keys() & {"defaults", "hydra", "trial", *also}:
         raise ValueError(f"{configs.__name__} sets names the entry script needs: {sorted(taken)}")
+    if unknown := changed.keys() - written.keys():
+        raise ValueError(f"{configs.__name__} has no top-level name for these saved knobs: {sorted(unknown)}")
+    knobs = {**written, **changed}
     store = ConfigStore.instance()
     for trial in sorted(found for found, value in vars(configs).items() if isinstance(value, Trial)):
         store.store(group="trial", name=trial, package="_global_", node={"trial": trial})
