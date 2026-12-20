@@ -8,6 +8,7 @@ import hydra
 import jax
 from omegaconf import MISSING, DictConfig, OmegaConf
 
+from clearml_settings import ONLY_HYDRA_READER, SlurmParams
 from meta_learn_lib import configs
 from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
 from meta_learn_lib.logs.logs import ClearmlLog, logging_to
@@ -29,17 +30,6 @@ class Args:
     config_name: str | None
     save_as: str | None
     start_from: str | None
-
-
-@dataclass
-class SlurmParams:
-    memory: str
-    time: str
-    cpu: int
-    gpu: int
-    log_dir: str
-    skip_python_env_install: bool
-    comment: str
 
 
 OWN_KNOBS = {
@@ -65,23 +55,6 @@ OWN_KNOBS = {
         skip_python_env_install=True,
         comment="preemption=yes;requeue=true",
     ),
-}
-ONLY_HYDRA_READER = {
-    "hydra": True,
-    "detect_repository": True,
-    "matplotlib": False,
-    "tensorflow": False,
-    "tensorboard": False,
-    "tfdefines": False,
-    "pytorch": False,
-    "xgboost": False,
-    "scikit": False,
-    "joblib": False,
-    "fastai": False,
-    "lightgbm": False,
-    "megengine": False,
-    "catboost": False,
-    "gradio": False,
 }
 store_knobs(
     configs=configs,

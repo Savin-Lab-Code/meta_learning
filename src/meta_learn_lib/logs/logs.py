@@ -30,6 +30,14 @@ class Picture:
 
 
 @dataclass(frozen=True)
+class Curve:
+    label: str
+    series: str
+    iterations: np.ndarray
+    values: np.ndarray
+
+
+@dataclass(frozen=True)
 class Sink:
     scalars: Callable[[Scalars], None]
     picture: Callable[[Picture], None]
@@ -187,6 +195,26 @@ def hdf5_sink(directory: str, run_id: str, title: str) -> Generator[Sink]:
         yield Sink(scalars=write, picture=no_pictures)
     finally:
         file.close()
+
+
+def hdf5_curves(path: str) -> tuple[str, list[Curve]]:
+    with h5py.File(path, "r") as file:
+        names: list[str] = []
+        file.visit(names.append)
+        labels = [name for name in names if "series" in file[name].attrs]
+        values = {label: np.asarray(cast(h5py.Dataset, file[label])[:]) for label in labels}
+        steps = {label: np.asarray(cast(h5py.Dataset, file[f"{label}_iterations"])[:]) for label in labels}
+        kept = {label: (steps[label] >= 0) & np.isfinite(values[label]) for label in labels}
+        curves = [
+            Curve(
+                label=label,
+                series=str(file[label].attrs["series"]),
+                iterations=steps[label][kept[label]],
+                values=values[label][kept[label]],
+            )
+            for label in labels
+        ]
+        return str(file.attrs["task_id"]), curves
 
 
 def height_width_channels(pixels: np.ndarray) -> np.ndarray:
