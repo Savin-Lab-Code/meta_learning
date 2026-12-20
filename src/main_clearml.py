@@ -137,6 +137,7 @@ def main(typed: DictConfig) -> None:
         task_name=new_name if args.name is None else args.name,
         task_type=clearml.TaskTypes.training,
         auto_resource_monitoring=False,
+        auto_connect_arg_parser=False,
         auto_connect_frameworks=ONLY_HYDRA_READER,
         output_uri=True,
         reuse_last_task_id=False,

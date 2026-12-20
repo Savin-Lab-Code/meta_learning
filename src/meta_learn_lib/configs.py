@@ -729,6 +729,8 @@ SOS_BASELINE_TRIAL = Trial(
     training=SOS_BASELINE,
     evaluation=SOS_BASELINE_EVALUATION,
 )
+sos_oho_elbo = weighted_elbo(beta=1.0)
+sos_oho_validation_elbo = weighted_elbo(beta=1.0)
 sos_oho_inner = sgd(
     trained=(VAE_WEIGHTS, Fresh()),
     learning_rate=("lr", Constant(0.1)),
@@ -755,14 +757,24 @@ sos_oho_meta = projected(
     high=math.inf,
 )
 oho_sos = oho(
-    training=vae_training.reparam(
+    training=batched_loss(
+        example=vae_example,
+        mapped=VAE_MAPPED,
+        size=VAE_TRAIN_BATCH,
+        reduce=sos_oho_elbo,
+    ).reparam(
         gradient_clip(
             names=VAE_WEIGHTS,
             kind=HardClip(1.0),
             memory="clip",
         )
     ),
-    validation=vae_validation,
+    validation=batched_loss(
+        example=vae_example,
+        mapped=VAE_MAPPED,
+        size=VAE_VALIDATION_BATCH,
+        reduce=sos_oho_validation_elbo,
+    ),
     test=vae_test,
     weights=VAE_WEIGHTS,
     train_to_reset=VAE_CARRIED,
