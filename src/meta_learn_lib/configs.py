@@ -207,6 +207,7 @@ rnn32_train_stream, rnn32_validation_stream, rnn32_test_stream = image_file_stre
     test_size=RNN32_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
+    test_seed=Fixed(seed=0),
 )
 OHO_RNN32 = Experiment(
     program=oho_rnn32,
@@ -344,6 +345,7 @@ vae_train_stream, vae_validation_stream, vae_test_stream = image_file_streams(
     test_size=VAE_TEST_POOL,
     seed=1,
     padding={"image": UNLABELED_MASK, "label": LABEL_MASK},
+    test_seed=Fixed(seed=0),
 )
 VAE_BASELINE = Experiment(
     program=vae_baseline,
@@ -588,6 +590,8 @@ sos_train_stream, sos_validation_stream, sos_test_stream = three_streams(
     test=Examples(dataset=sos_test_data, names=("image", "label")),
     shuffle=True,
     padding=SOS_PADDING,
+    picking=(),
+    test_seed=Fixed(seed=0),
 )
 sos_learner = sgd(
     trained=(VAE_WEIGHTS, Fresh()),
@@ -928,6 +932,7 @@ memscan_train_stream, memscan_validation_stream, memscan_test_stream = image_fil
     test_size=MEMSCAN_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
+    test_seed=Fixed(seed=0),
 )
 MEMSCAN_TINY = Experiment(
     program=memscan_tiny,
@@ -1070,6 +1075,8 @@ delay_add_online_streams = three_streams(
     test=Examples(dataset=replace(delay_add_online_data, seed=1), names=("x", "y")),
     shuffle=False,
     padding=DELAY_ADD_PADDING,
+    picking=(),
+    test_seed=Fixed(seed=0),
 )
 DELAY_ADD_ONLINE = Experiment(
     program=delay_add_online,
@@ -1107,6 +1114,8 @@ DELAY_ADD_ONLINE_EVALUATION = evaluated_once(
         prefix=TEST_PREFIX,
         shuffle=False,
         padding=DELAY_ADD_PADDING,
+        picking=(),
+        seed=Fixed(seed=0),
     ),
 )
 DELAY_ADD_ONLINE_TRIAL = Trial(
@@ -1229,6 +1238,8 @@ delay_add_sequence_streams = three_streams(
     ),
     shuffle=True,
     padding=DELAY_ADD_PADDING,
+    picking=(),
+    test_seed=Fixed(seed=0),
 )
 DELAY_ADD_SEQUENCES = Experiment(
     program=delay_add_sequences,
@@ -1259,6 +1270,8 @@ DELAY_ADD_SEQUENCES_EVALUATION = evaluated_once(
         prefix=TEST_PREFIX,
         shuffle=False,
         padding=DELAY_ADD_PADDING,
+        picking=(),
+        seed=Fixed(seed=0),
     ),
 )
 DELAY_ADD_SEQUENCES_TRIAL = Trial(
@@ -1362,6 +1375,7 @@ mlp_train_stream, mlp_validation_stream, mlp_test_stream = image_file_streams(
     test_size=MLP_TEST_POOL,
     seed=1,
     padding={"x": UNLABELED_MASK, "tgt": LABEL_MASK},
+    test_seed=Fixed(seed=0),
 )
 MLP_BASELINE = Experiment(
     program=mlp_baseline,

@@ -8,7 +8,7 @@ from ..choices.priors import GaussianPrior
 from ..choices.reductions import PerExample
 from ..choices.starters import Fresh
 from ..data.datasets import Grid, Pixels, PriorDraws, Quantile
-from ..data.streams import DataStream
+from ..data.streams import DataStream, FromRun
 from ..data.pools import Examples, Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import bias, conv2d, conv_transpose2d, gaussian_sample, linear, norm, source, weighted
@@ -200,6 +200,8 @@ def vae_prior_sampler(
                 prefix="prior_",
                 shuffle=False,
                 padding={"z": unlabeled_mask},
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
@@ -250,6 +252,8 @@ def vae_latent_sampler(
                 prefix="latent_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
@@ -304,6 +308,8 @@ def vae_grid_sampler(
                 prefix="grid_",
                 shuffle=False,
                 padding={"z": unlabeled_mask},
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
@@ -377,12 +383,16 @@ def vae_interpolation_sampler(
                 prefix="interp_from_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
             DataStream(
                 pool=Part(split=ends, number=1),
                 prefix="interp_to_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
@@ -436,6 +446,8 @@ def vae_disentanglement_sampler(
                 prefix="codes_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
@@ -479,6 +491,8 @@ def vae_deformation_sampler(
                 prefix="deform_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,

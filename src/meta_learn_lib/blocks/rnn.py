@@ -5,7 +5,7 @@ from ..choices.activations import Softmax, Tanh, activation
 from ..choices.initializers import Constant, Zeros
 from ..choices.norms import NoNorm
 from ..choices.starters import Fresh, Stored
-from ..data.streams import DataStream
+from ..data.streams import DataStream, FromRun
 from ..data.pools import Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import gru, lstm, rnn
@@ -130,6 +130,8 @@ def row_trace_sampler(
                 prefix="trace_",
                 shuffle=False,
                 padding=padding,
+                picking=(),
+                seed=FromRun(),
             ),
         ),
         every=every,
