@@ -11,7 +11,23 @@ from ..environment.record import keep_left, relabel, restrict_keys, swap_name, w
 from ..environment.when import Always, Flagged
 from ..lib_types import PRNG
 from ..utility.util import by_name
-from .term import Batch, Borrow, Cell, Gradient, Learn, Lift, Rename, Reparam, Reset, Scan, Source, Tensor, Term, Then
+from .term import (
+    Batch,
+    Borrow,
+    Cell,
+    Gradient,
+    Learn,
+    Lift,
+    PerTask,
+    Rename,
+    Reparam,
+    Reset,
+    Scan,
+    Source,
+    Tensor,
+    Term,
+    Then,
+)
 
 
 def outer_key[X, Y](t: Rename[X, Y], key: Callable[[str], PRNG]) -> Callable[[str], PRNG]:
@@ -85,7 +101,7 @@ def init[X, Y](t: Borrow[X, Y], key: Callable[[str], PRNG]) -> Env:
 
 
 @overload
-def init[X, Y](t: Reset[X, Y] | Scan[X, Y], key: Callable[[str], PRNG]) -> Env:
+def init[X, Y](t: Reset[X, Y] | Scan[X, Y] | PerTask[X, Y], key: Callable[[str], PRNG]) -> Env:
     return init(t.cell, key)
 
 
@@ -206,6 +222,11 @@ def start[X, Y](t: Gradient[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
     cell_state = start(t.cell, p, key)
     gradient_memory = gradient_memory_origin.start(p, key)
     return keep_left(cell_state, gradient_memory)
+
+
+@overload
+def start[X, Y](t: PerTask[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
+    return start(t.cell, p, key)
 
 
 @overload

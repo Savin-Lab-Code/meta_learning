@@ -13,7 +13,23 @@ from ..environment.learning_rule import RuleInput
 from ..environment.record import recordwise, rename
 from ..utility.util import by_name
 from .init import start
-from .term import Batch, Borrow, Cell, Gradient, Learn, Lift, Rename, Reparam, Reset, Scan, Source, Tensor, Term, Then
+from .term import (
+    Batch,
+    Borrow,
+    Cell,
+    Gradient,
+    Learn,
+    Lift,
+    PerTask,
+    Rename,
+    Reparam,
+    Reset,
+    Scan,
+    Source,
+    Tensor,
+    Term,
+    Then,
+)
 
 
 @overload
@@ -90,6 +106,11 @@ def build[X, Y](t: Gradient[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]
             product=Exact(),
         )
     )
+
+
+@overload
+def build[X, Y](t: PerTask[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]:
+    return build(t.cell)
 
 
 @overload

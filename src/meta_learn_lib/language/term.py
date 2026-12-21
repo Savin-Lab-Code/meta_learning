@@ -44,6 +44,9 @@ class Term[X, Y]:
     def gradient(self, learning_rule: LearningRule[X, Y]) -> "Term[X, Y]":
         return Gradient(learning_rule, self)
 
+    def per_task(self) -> "Term[X, Y]":
+        return PerTask(self)
+
 
 @dataclass(frozen=True)
 class Cell[X, Y](Term[X, Y]):
@@ -123,4 +126,9 @@ class Borrow[X, Y](Term[X, Y]):
 @dataclass(frozen=True)
 class Gradient[X, Y](Term[X, Y]):
     learning_rule: LearningRule[X, Y]
+    cell: Term[X, Y]
+
+
+@dataclass(frozen=True)
+class PerTask[X, Y](Term[X, Y]):
     cell: Term[X, Y]
