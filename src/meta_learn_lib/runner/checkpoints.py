@@ -11,7 +11,7 @@ import jax.numpy as jnp
 from plum import dispatch
 
 from ..environment.env import Env
-from ..environment.record import keep_left, names, restrict_keys
+from ..environment.record import names, restrict_keys
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,7 @@ def keys_to_data(state: Env) -> Env:
 
 def data_to_keys(state: Env, like: Env) -> Env:
     def convert(leaf: jax.Array, reference: object) -> jax.Array:
-        if isinstance(reference, jax.Array) and jnp.issubdtype(reference.dtype, jax.dtypes.prng_key):
+        if isinstance(reference, jax.ShapeDtypeStruct) and jnp.issubdtype(reference.dtype, jax.dtypes.prng_key):
             return jax.random.wrap_key_data(leaf)
         return leaf
 
@@ -121,34 +121,33 @@ def save(place: Checkpoints, checkpoint: Checkpoint) -> None:
 
 
 @overload
-def latest(place: NoCheckpoints, fresh: Checkpoint) -> Checkpoint:
+def latest(place: NoCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
     return fresh
 
 
 @overload
-def latest(place: FileCheckpoints, fresh: Checkpoint) -> Checkpoint:
+def latest(place: FileCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
     state_path = os.path.join(place.directory, "checkpoint.eqx")
     metadata_path = os.path.join(place.directory, "metadata.json")
     if not os.path.exists(state_path) or not os.path.exists(metadata_path):
         return fresh
-    saved = eqx.tree_deserialise_leaves(state_path, like=keys_to_data(fresh.state))
+    saved = eqx.tree_deserialise_leaves(state_path, like=eqx.filter_eval_shape(keys_to_data, start_shapes))
     with open(metadata_path) as file:
         metadata = json.load(file)
     return Checkpoint(
-        state=data_to_keys(saved, fresh.state),
+        state=data_to_keys(saved, start_shapes),
         loader_position=metadata["loader_position"],
         calls_done=metadata["calls_done"],
     )
 
 
 @overload
-def latest(place: StartingFrom, fresh: Checkpoint) -> Checkpoint:
-    given = restrict_keys(names(fresh.state))(place.state)
-    return replace(fresh, state=jax.tree.map(jnp.copy, keep_left(given, fresh.state)))
+def latest(place: StartingFrom, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
+    return replace(fresh, state=restrict_keys(names(start_shapes))(place.state))
 
 
 @overload
-def latest(place: ClearmlCheckpoints, fresh: Checkpoint) -> Checkpoint:
+def latest(place: ClearmlCheckpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
     def unpacked(task: clearml.Task, artifact: str, folder: str) -> Checkpoint:
         archive = task.artifacts[artifact].get_local_copy(
             extract_archive=False,
@@ -156,9 +155,9 @@ def latest(place: ClearmlCheckpoints, fresh: Checkpoint) -> Checkpoint:
             force_download=True,
         )
         shutil.unpack_archive(archive, folder)
-        return latest(FileCheckpoints(directory=folder), fresh)
+        return latest(FileCheckpoints(directory=folder), start_shapes, fresh)
 
-    on_disk = latest(place.files, fresh)
+    on_disk = latest(place.files, start_shapes, fresh)
     if on_disk is not fresh:
         return on_disk
     if place.artifact in place.task.artifacts:
@@ -172,10 +171,10 @@ def latest(place: ClearmlCheckpoints, fresh: Checkpoint) -> Checkpoint:
 
 
 @overload
-def latest(place: Checkpoints, fresh: Checkpoint) -> Checkpoint:
+def latest(place: Checkpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
     raise TypeError(f"no way to load from {type(place).__name__}")
 
 
 @dispatch
-def latest(place: Checkpoints, fresh: Checkpoint) -> Checkpoint:
+def latest(place: Checkpoints, start_shapes: Env, fresh: Checkpoint) -> Checkpoint:
     raise TypeError(f"no way to load from {type(place).__name__}")

@@ -177,15 +177,16 @@ def start[X, Y](t: Batch[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
     shared_params = without_mapped(p)
     mapped_params = only_mapped(p)
 
-    def member(i: jax.Array, member_params: Par) -> St:
+    def member(i: jax.Array, member_params: Par, shared: Par) -> St:
         def member_key(name: str) -> PRNG:
             return PRNG(jax.random.fold_in(key(name), i))
 
-        whole_params = keep_left(member_params, shared_params)
+        whole_params = keep_left(member_params, shared)
         member_state = start(t.cell, whole_params, member_key)
         return only_mapped(member_state)
 
-    mapped_state = eqx.filter_jit(eqx.filter_vmap(member))(jnp.arange(t.size), mapped_params)
+    every_member = eqx.filter_jit(eqx.filter_vmap(member, in_axes=(0, 0, None)))
+    mapped_state = every_member(jnp.arange(t.size), mapped_params, shared_params)
     first_member_params = jax.tree.map(lambda a: a[0] if eqx.is_array(a) else a, mapped_params)
     first_whole_params = keep_left(first_member_params, shared_params)
     first_state = start(t.cell, first_whole_params, key)

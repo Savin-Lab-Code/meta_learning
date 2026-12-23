@@ -11,7 +11,7 @@ import numpy as np
 
 from ..data.streams import DataStream, dataloader
 from ..environment.env import Env
-from ..environment.record import fold, recordwise
+from ..environment.record import fold, keep_left, names, recordwise, restrict_keys, without_keys
 from ..language.build import build
 from ..language.init import init_and_start
 from ..language.layout import layout
@@ -63,47 +63,18 @@ def looped[Y](experiment: Experiment[Y]) -> Term[tuple[()], Y]:
     return experiment.program.scan(to_scan=frozenset(layout(experiment.program)), length=experiment.steps_per_call)
 
 
-def prepared[Y](experiment: Experiment[Y]) -> tuple[Env, Env, grain.IterDataset[Env]]:
-    parameter_seed = fold_in(experiment.global_seed, zlib.crc32(b"parameters"), experiment.parameter_seed)
-    whole = looped(experiment)
-    parameters, start_state = init_and_start(whole, PRNG(jax.random.key(parameter_seed)))
-    loader = dataloader(
-        layouts=layout(whole),
+def loader_of[Y](experiment: Experiment[Y]) -> grain.IterDataset[Env]:
+    return dataloader(
+        layouts=layout(looped(experiment)),
         streams=experiment.streams,
         root=experiment.root,
         global_seed=experiment.global_seed,
         loader_seed=experiment.loader_seed,
         workers=experiment.loader_workers,
     )
-    return parameters, start_state, loader
 
 
-def started[Y](
-    experiment: Experiment[Y],
-    checkpoints: Checkpoints,
-    start_state: Env,
-    loader: grain.IterDataset[Env],
-) -> tuple[Checkpoint, grain.DatasetIterator[Env]]:
-    calls = iter(loader)
-    stream = grain.experimental.ThreadPrefetchDatasetIterator(
-        calls,
-        prefetch_buffer_size=experiment.prefetch_buffer_size,
-    )
-    fresh = Checkpoint(state=start_state, loader_position=stream.get_state(), calls_done=0)
-    begin = latest(checkpoints, fresh)
-    stream.set_state(begin.loader_position)
-    calls.start_prefetch()
-    if begin.calls_done > 0:
-        print(f"Resumed from checkpoint at call {begin.calls_done}.")
-    return begin, stream
-
-
-def compile_aot[Y](
-    experiment: Experiment[Y],
-    parameters: Env,
-    state: Env,
-    data: Env,
-) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
+def one_call_of[Y](experiment: Experiment[Y]) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
     machine = build(looped(experiment))
 
     def one_call(parameters: Env, state: Env, data: Env) -> tuple[Env, Env]:
@@ -111,68 +82,88 @@ def compile_aot[Y](
         (next_state, _), _ = result.value
         return next_state, fold(result.log)
 
-    return eqx.filter_jit(one_call, donate="all-except-first").lower(parameters, state, data).compile()
+    return one_call
 
 
 def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging) -> Env:
-    parameters, start_state, loader = prepared(experiment)
-    begin, stream = started(experiment, checkpoints, start_state, loader)
-    first_data = next(stream)
-    compiled = compile_aot(experiment, parameters, begin.state, first_data)
+    def parameter_key(global_seed: int) -> PRNG:
+        return PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"parameters"), experiment.parameter_seed)))
 
-    def side_program(sampler: Sampler, global_seed: int) -> Experiment[Y]:
-        return replace(
+    @eqx.filter_jit
+    def init_and_start_without[X, Z](whole: Term[X, Z], key: PRNG, held: frozenset[str]) -> tuple[Env, Env]:
+        parameters, state = init_and_start(whole, key)
+        return parameters, without_keys(held)(state)
+
+    calls = iter(loader_of(experiment))
+    stream = grain.experimental.ThreadPrefetchDatasetIterator(
+        calls,
+        prefetch_buffer_size=experiment.prefetch_buffer_size,
+    )
+    whole = looped(experiment)
+    start_key = parameter_key(experiment.global_seed)
+    _, start_shapes = eqx.filter_eval_shape(init_and_start, whole, start_key)
+    fresh = Checkpoint(state=Env(), loader_position=stream.get_state(), calls_done=0)
+    found = latest(checkpoints, start_shapes, fresh)
+    parameters, missing_state = init_and_start_without(whole, start_key, names(found.state))
+    begin = replace(found, state=keep_left(found.state, missing_state))
+    stream.set_state(begin.loader_position)
+    calls.start_prefetch()
+    if begin.calls_done > 0:
+        print(f"Resumed from checkpoint at call {begin.calls_done}.")
+    first_data = next(stream)
+    compiled: Callable[[Env, Env, Env], tuple[Env, Env]] = (
+        eqx.filter_jit(one_call_of(experiment), donate="all-except-first")
+        .lower(parameters, begin.state, first_data)
+        .compile()
+    )
+    training_names = names(begin.state)
+
+    def prepared_sampler(sampler: Sampler) -> Callable[[Checkpoint], None]:
+        alone = replace(
             experiment,
             program=sampler.program,
             streams=sampler.streams,
             steps_per_call=1,
             calls=1,
-            global_seed=global_seed,
             loader_workers=0,
             checkpoint_every=0,
             samplers=(),
         )
+        one_call = one_call_of(alone)
+        sampler_whole = looped(alone)
+        _, sampler_shapes = eqx.filter_eval_shape(init_and_start, sampler_whole, start_key)
+        read_by_sampler = restrict_keys(names(sampler_shapes))
 
-    def compile_sampler(
-        sampler: Sampler,
-        same_draws: tuple[Env, Env, grain.IterDataset[Env]],
-    ) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
-        alone = side_program(sampler, experiment.global_seed)
-        side_parameters, side_start, side_loader = same_draws
-        side_begin, side_stream = started(alone, StartingFrom(state=begin.state), side_start, side_loader)
-        with contextlib.closing(side_stream):
-            return compile_aot(alone, side_parameters, side_begin.state, next(side_stream))
-
-    def sample(
-        sampler: Sampler,
-        compiled_sampler: Callable[[Env, Env, Env], tuple[Env, Env]],
-        same_draws: tuple[Env, Env, grain.IterDataset[Env]],
-        reached: Checkpoint,
-    ) -> None:
-        new_draws = fold_in(experiment.global_seed, zlib.crc32(b"sample"), reached.calls_done)
-        alone = side_program(sampler, new_draws if sampler.new_draws_each_time else experiment.global_seed)
-        side_parameters, side_start, side_loader = prepared(alone) if sampler.new_draws_each_time else same_draws
-        side_begin, side_stream = started(alone, StartingFrom(state=reached.state), side_start, side_loader)
-        with contextlib.closing(side_stream):
-            _, logs = compiled_sampler(side_parameters, side_begin.state, next(side_stream))
-        report(sampler.reporter, logs, reached.calls_done * experiment.steps_per_call, logging)
-
-    prepared_samplers = tuple(
-        prepared(
-            side_program(
-                sampler,
-                experiment.global_seed,
+        def draws(global_seed: int) -> tuple[Env, Env, grain.IterDataset[Env]]:
+            own_parameters, own_state = init_and_start_without(
+                sampler_whole,
+                parameter_key(global_seed),
+                training_names,
             )
+            return own_parameters, own_state, loader_of(replace(alone, global_seed=global_seed))
+
+        def inputs(drawn: tuple[Env, Env, grain.IterDataset[Env]], training_state: Env) -> tuple[Env, Env, Env]:
+            own_parameters, own_state, loader = drawn
+            return own_parameters, keep_left(read_by_sampler(training_state), own_state), next(iter(loader))
+
+        def only_logs(parameters: Env, state: Env, data: Env) -> Env:
+            _, logs = one_call(parameters, state, data)
+            return logs
+
+        same_draws = draws(experiment.global_seed)
+        compiled_sampler: Callable[[Env, Env, Env], Env] = (
+            eqx.filter_jit(only_logs, donate="none").lower(*inputs(same_draws, begin.state)).compile()
         )
-        for sampler in experiment.samplers
-    )
-    compiled_samplers = tuple(
-        compile_sampler(
-            sampler,
-            same_draws,
-        )
-        for sampler, same_draws in zip(experiment.samplers, prepared_samplers)
-    )
+
+        def sample(reached: Checkpoint) -> None:
+            new_seed = fold_in(experiment.global_seed, zlib.crc32(b"sample"), reached.calls_done)
+            drawn = draws(new_seed) if sampler.new_draws_each_time else same_draws
+            logs = compiled_sampler(*inputs(drawn, reached.state))
+            report(sampler.reporter, logs, reached.calls_done * experiment.steps_per_call, logging)
+
+        return sample
+
+    prepared_samplers = tuple(prepared_sampler(sampler) for sampler in experiment.samplers)
     reached = begin
     remaining = itertools.islice(itertools.chain([first_data], stream), experiment.calls - begin.calls_done)
     with contextlib.closing(stream):
@@ -188,9 +179,9 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             if experiment.checkpoint_every > 0 and reached.calls_done % experiment.checkpoint_every == 0:
                 logging.flush()
                 save(checkpoints, reached)
-            for sampler, compiled_sampler, same_draws in zip(experiment.samplers, compiled_samplers, prepared_samplers):
+            for sampler, sample in zip(experiment.samplers, prepared_samplers):
                 if reached.calls_done % sampler.every == 0:
-                    sample(sampler, compiled_sampler, same_draws, reached)
+                    sample(reached)
     return reached.state
 
 
