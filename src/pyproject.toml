@@ -13,4 +13,7 @@ dependencies = ["donotation"]
 where = ["src"]
 
 [tool.pytest.ini_options]
-markers = ["slow: long-running tests (full training pipeline)"]
+filterwarnings = [
+    "ignore:Could not resolve the type hint:UserWarning",
+    "ignore:Could not determine whether:UserWarning",
+]
