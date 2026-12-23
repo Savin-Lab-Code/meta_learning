@@ -13,8 +13,7 @@ from ..data.constants import (
 )
 from ..data.datasets import ImageFiles, Normalize
 from ..data.streams import DataStream, Fixed, FromRun, Picking
-from ..data.pools import Examples, Part, Pool, Split
-from ..data.tasks import Tasks
+from ..data.pools import AnyRows, Examples, Part, Pool, Split
 from .names import TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
 MNIST_NORMALIZED = Normalize(mean=MNIST_MEAN, std=MNIST_STD)
@@ -23,15 +22,15 @@ CIFAR10_NORMALIZED = Normalize(mean=CIFAR10_MEAN, std=CIFAR10_STD)
 CIFAR100_NORMALIZED = Normalize(mean=CIFAR100_MEAN, std=CIFAR100_STD)
 
 
-def three_streams[P: Pool | Tasks](
-    train: P,
-    validation: P,
-    test: P,
+def three_streams(
+    train: Pool,
+    validation: Pool,
+    test: Pool,
     shuffle: bool,
     padding: Mapping[str, float],
     picking: tuple[Picking, ...],
     test_seed: FromRun | Fixed,
-) -> tuple[DataStream[P], ...]:
+) -> tuple[DataStream, ...]:
     return (
         DataStream(
             pool=train,
@@ -68,21 +67,24 @@ def train_validation_test(
     seed: int,
     padding: Mapping[str, float],
     test_seed: FromRun | Fixed,
-) -> tuple[DataStream[Pool], ...]:
+) -> tuple[DataStream, ...]:
+    train_size, validation_size = sizes
     cut_in_two = Split(
         of=train_and_validation,
-        sizes=sizes,
+        parts={TRAIN_PREFIX: train_size, VALIDATION_PREFIX: validation_size},
+        cut=AnyRows(),
         seed=seed,
     )
     cut_to_size = Split(
         of=test,
-        sizes=(test_size,),
+        parts={TEST_PREFIX: test_size},
+        cut=AnyRows(),
         seed=seed,
     )
     return three_streams(
-        train=Part(split=cut_in_two, number=0),
-        validation=Part(split=cut_in_two, number=1),
-        test=Part(split=cut_to_size, number=0),
+        train=Part(split=cut_in_two, name=TRAIN_PREFIX),
+        validation=Part(split=cut_in_two, name=VALIDATION_PREFIX),
+        test=Part(split=cut_to_size, name=TEST_PREFIX),
         shuffle=True,
         padding=padding,
         picking=(),
@@ -98,7 +100,7 @@ def image_file_streams(
     seed: int,
     padding: Mapping[str, float],
     test_seed: FromRun | Fixed,
-) -> tuple[DataStream[Pool], ...]:
+) -> tuple[DataStream, ...]:
     return train_validation_test(
         train_and_validation=Examples(dataset=dataset, names=names),
         test=Examples(dataset=replace(dataset, train=False), names=names),

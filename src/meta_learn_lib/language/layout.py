@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import reduce
 from typing import overload
@@ -27,12 +27,15 @@ from .term import (
 )
 
 
-def wrapped(inner: Mapping[str, Layout], names: frozenset[str], axis: Callable[[int], Axis]) -> Mapping[str, Layout]:
+def wrapped(inner: Mapping[str, Layout], names: frozenset[str], axis: Axis) -> Mapping[str, Layout]:
+    def around(outermost: tuple[Axis, ...], *rest: tuple[Axis, ...]) -> tuple[tuple[Axis, ...], ...]:
+        return ((axis, *outermost), *rest)
+
     return pmap(
         {
             name: replace(
                 found,
-                axes=(axis(found.level), *found.axes),
+                levels=around(*found.levels),
             )
             if name in names
             else found
@@ -43,7 +46,7 @@ def wrapped(inner: Mapping[str, Layout], names: frozenset[str], axis: Callable[[
 
 @overload
 def layout(t: Source) -> Mapping[str, Layout]:
-    return pmap({t.name: Layout(t.shape, (), 0)})
+    return pmap({t.name: Layout(t.shape, ((),))})
 
 
 @overload
@@ -72,7 +75,7 @@ def layout[X, Y](t: Reset[X, Y]) -> Mapping[str, Layout]:
         case Always():
             return layout(t.cell)
         case Flagged(name):
-            return pmap({**layout(t.cell), name: Layout((), (), 0)})
+            return pmap({**layout(t.cell), name: Layout((), ((),))})
 
 
 @overload
@@ -82,17 +85,17 @@ def layout[X, Y](t: Learn[X, Y] | Borrow[X, Y]) -> Mapping[str, Layout]:
 
 @overload
 def layout[X, Y](t: Scan[X, Y]) -> Mapping[str, Layout]:
-    return wrapped(layout(t.cell), t.to_scan, lambda level: Scanned(t.length, level))
+    return wrapped(layout(t.cell), t.to_scan, Scanned(t.length))
 
 
 @overload
 def layout[X, Y](t: Batch[X, Y]) -> Mapping[str, Layout]:
-    return wrapped(layout(t.cell), t.to_map, lambda level: Mapped(t.size, level))
+    return wrapped(layout(t.cell), t.to_map, Mapped(t.size))
 
 
 @overload
 def layout[X, Y](t: PerTask[X, Y]) -> Mapping[str, Layout]:
-    return pmap({name: replace(found, level=found.level + 1) for name, found in layout(t.cell).items()})
+    return pmap({name: replace(found, levels=((), *found.levels)) for name, found in layout(t.cell).items()})
 
 
 @overload

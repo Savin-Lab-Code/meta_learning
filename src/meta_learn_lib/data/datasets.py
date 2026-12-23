@@ -1,3 +1,4 @@
+import os
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -97,6 +98,20 @@ class Cifar10(ImageFiles): ...
 
 @dataclass(frozen=True)
 class Cifar100(ImageFiles): ...
+
+
+@dataclass(frozen=True)
+class ImageFolder(Dataset):
+    directory: str
+    height: int
+    width: int
+    pixels: Pixels
+    cut: Cut
+
+
+@dataclass(frozen=True)
+class ArrayFiles(Dataset):
+    files: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -319,6 +334,27 @@ def load(kind: ImageFiles, root: str, global_seed: int) -> grain.MapDataset[tupl
     marked = examples.map(with_spurious_pixel) if kind.spurious_pixel else examples
     to_pixels = torchvision.transforms.Compose([torchvision.transforms.ToTensor(), pixel_function(kind.pixels)])
     return marked.map(lambda example: (cut(kind.cut, to_pixels(example[0]).numpy()), np.asarray(example[1])))
+
+
+@overload
+def load(kind: ImageFolder, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+    to_pixels = torchvision.transforms.Compose(
+        [
+            torchvision.transforms.Resize(max(kind.height, kind.width)),
+            torchvision.transforms.CenterCrop((kind.height, kind.width)),
+            torchvision.transforms.ToTensor(),
+            pixel_function(kind.pixels),
+        ]
+    )
+    files = torchvision.datasets.ImageFolder(root=os.path.join(root, kind.directory), transform=to_pixels)
+    examples = grain.MapDataset.source(files)
+    return examples.map(lambda example: (cut(kind.cut, example[0].numpy()), np.asarray(example[1])))
+
+
+@overload
+def load(kind: ArrayFiles, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+    arrays = [np.load(os.path.join(root, file), mmap_mode="r") for file in kind.files]
+    return grain.MapDataset.range(len(arrays[0])).map(lambda row: tuple(np.asarray(array[row]) for array in arrays))
 
 
 @overload

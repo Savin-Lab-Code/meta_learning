@@ -6,7 +6,7 @@ from ..choices.initializers import Constant, Zeros
 from ..choices.norms import NoNorm
 from ..choices.starters import Fresh, Stored
 from ..data.streams import DataStream, FromRun
-from ..data.pools import Part, Pool, Split
+from ..data.pools import AnyRows, Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import gru, lstm, rnn
 from ..library.wiring import drop, log
@@ -122,10 +122,11 @@ def row_trace_sampler(
                 pool=Part(
                     split=Split(
                         of=pool,
-                        sizes=(samples,),
+                        parts={"trace_": samples},
+                        cut=AnyRows(),
                         seed=0,
                     ),
-                    number=0,
+                    name="trace_",
                 ),
                 prefix="trace_",
                 shuffle=False,

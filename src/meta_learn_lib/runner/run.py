@@ -43,6 +43,7 @@ class Experiment[Y]:
     parameter_seed: int
     loader_seed: int
     prefetch_buffer_size: int
+    loader_workers: int
     must_stay_finite: frozenset[str]
     checkpoint_every: int
     checkpoint_root: str
@@ -72,6 +73,7 @@ def prepared[Y](experiment: Experiment[Y]) -> tuple[Env, Env, grain.IterDataset[
         root=experiment.root,
         global_seed=experiment.global_seed,
         loader_seed=experiment.loader_seed,
+        workers=experiment.loader_workers,
     )
     return parameters, start_state, loader
 
@@ -82,15 +84,15 @@ def started[Y](
     start_state: Env,
     loader: grain.IterDataset[Env],
 ) -> tuple[Checkpoint, grain.DatasetIterator[Env]]:
-    stream = iter(
-        grain.experimental.ThreadPrefetchIterDataset(
-            loader,
-            prefetch_buffer_size=experiment.prefetch_buffer_size,
-        )
+    calls = iter(loader)
+    stream = grain.experimental.ThreadPrefetchDatasetIterator(
+        calls,
+        prefetch_buffer_size=experiment.prefetch_buffer_size,
     )
     fresh = Checkpoint(state=start_state, loader_position=stream.get_state(), calls_done=0)
     begin = latest(checkpoints, fresh)
     stream.set_state(begin.loader_position)
+    calls.start_prefetch()
     if begin.calls_done > 0:
         print(f"Resumed from checkpoint at call {begin.calls_done}.")
     return begin, stream
@@ -126,6 +128,7 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             steps_per_call=1,
             calls=1,
             global_seed=global_seed,
+            loader_workers=0,
             checkpoint_every=0,
             samplers=(),
         )

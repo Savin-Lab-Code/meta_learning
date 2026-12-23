@@ -9,7 +9,7 @@ from ..choices.reductions import PerExample
 from ..choices.starters import Fresh
 from ..data.datasets import Grid, Pixels, PriorDraws, Quantile
 from ..data.streams import DataStream, FromRun
-from ..data.pools import Examples, Part, Pool, Split
+from ..data.pools import AnyRows, Examples, Part, Pool, Split
 from ..language.term import Term
 from ..library.layers import bias, conv2d, conv_transpose2d, gaussian_sample, linear, norm, source, weighted
 from ..library.losses import kl_gaussian, masked_mean, squared_error
@@ -244,10 +244,11 @@ def vae_latent_sampler(
                 pool=Part(
                     split=Split(
                         of=pool,
-                        sizes=(samples,),
+                        parts={"latent_": samples},
+                        cut=AnyRows(),
                         seed=42,
                     ),
-                    number=0,
+                    name="latent_",
                 ),
                 prefix="latent_",
                 shuffle=False,
@@ -338,7 +339,8 @@ def vae_interpolation_sampler(
 ) -> Sampler:
     ends = Split(
         of=pool,
-        sizes=(pairs, pairs),
+        parts={"from_": pairs, "to_": pairs},
+        cut=AnyRows(),
         seed=42,
     )
     return Sampler(
@@ -379,7 +381,7 @@ def vae_interpolation_sampler(
         ),
         streams=(
             DataStream(
-                pool=Part(split=ends, number=0),
+                pool=Part(split=ends, name="from_"),
                 prefix="interp_from_",
                 shuffle=False,
                 padding=padding,
@@ -387,7 +389,7 @@ def vae_interpolation_sampler(
                 seed=FromRun(),
             ),
             DataStream(
-                pool=Part(split=ends, number=1),
+                pool=Part(split=ends, name="to_"),
                 prefix="interp_to_",
                 shuffle=False,
                 padding=padding,
@@ -438,10 +440,11 @@ def vae_disentanglement_sampler(
                 pool=Part(
                     split=Split(
                         of=pool,
-                        sizes=(samples,),
+                        parts={"codes_": samples},
+                        cut=AnyRows(),
                         seed=42,
                     ),
-                    number=0,
+                    name="codes_",
                 ),
                 prefix="codes_",
                 shuffle=False,
