@@ -1,4 +1,8 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
+from functools import reduce
+from itertools import accumulate, pairwise
+from operator import rshift
 import jax
 
 from ..choices.activations import Relu, activation
@@ -32,109 +36,136 @@ VAE_MAPPED = frozenset({"image", "noise"})
 VAE_CARRIED = frozenset[str]()
 VAE_OWN = VAE_MAPPED | {LOSS, "reconstruction", "kl", RESETS}
 VAE_HELD_OUT_OWN = VAE_OWN | {"beta"}
-VAE_WEIGHTS = frozenset(
-    {
-        "encoder_conv1",
-        "encoder_norm1",
-        "encoder_conv2",
-        "encoder_norm2",
-        "encoder_conv3",
-        "encoder_norm3",
-        "encoder_out",
-        "encoder_out_bias",
-        "decoder_proj",
-        "decoder_proj_bias",
-        "decoder_convT1",
-        "decoder_norm1",
-        "decoder_convT2",
-        "decoder_norm2",
-        "decoder_convT3",
-    }
-)
-
-vae_image = source(name="image", shape=(1, 28, 28))
 
 
-def vae_encoder(latent: int) -> Term[jax.Array, jax.Array]:
-    return (
-        conv2d(c_in=1, c_out=32, kernel_size=3, stride=2, padding=1, use_bias=True, weights="encoder_conv1")
-        >> norm(n=32, layer=("encoder_norm1", GroupNorm(groups=8, epsilon=1e-5, channelwise_affine=True)))
-        >> activation(Relu())
-        >> conv2d(c_in=32, c_out=64, kernel_size=3, stride=2, padding=1, use_bias=True, weights="encoder_conv2")
-        >> norm(n=64, layer=("encoder_norm2", GroupNorm(groups=16, epsilon=1e-5, channelwise_affine=True)))
-        >> activation(Relu())
-        >> conv2d(c_in=64, c_out=128, kernel_size=3, stride=2, padding=1, use_bias=True, weights="encoder_conv3")
-        >> norm(n=128, layer=("encoder_norm3", GroupNorm(groups=32, epsilon=1e-5, channelwise_affine=True)))
-        >> activation(Relu())
-        >> reshape((-1,))
-        >> linear(n_in=128 * 4 * 4, n=2 * latent, weights=("encoder_out", LecunNormal()))
-        >> bias(shape=(2 * latent,), offset=("encoder_out_bias", Zeros()))
-    )
+@dataclass(frozen=True)
+class Vae:
+    latent: int
+    image: Term[tuple[()], jax.Array]
+    encoder: Term[jax.Array, jax.Array]
+    decoder: Term[jax.Array, jax.Array]
+    weights: frozenset[str]
 
 
-def vae_decoder(latent: int) -> Term[jax.Array, jax.Array]:
-    return (
-        linear(n_in=latent, n=128 * 4 * 4, weights=("decoder_proj", LecunNormal()))
-        >> bias(shape=(128 * 4 * 4,), offset=("decoder_proj_bias", Zeros()))
-        >> reshape((128, 4, 4))
-        >> conv_transpose2d(
-            c_in=128,
-            c_out=64,
-            kernel_size=3,
-            stride=2,
-            padding=1,
-            output_padding=0,
+def strided_vae(
+    latent: int,
+    image_channels: int,
+    image_size: int,
+    encoder_channels: tuple[int, ...],
+    decoder_channels: tuple[int, ...],
+) -> Vae:
+    kernel, stride, padding = 3, 2, 1
+
+    def conv_out_size(size: int) -> int:
+        return (size + 2 * padding - kernel) // stride + 1
+
+    def conv_transpose_kernel_for_target(size: int, target: int) -> tuple[int, int]:
+        difference = target - (size - 1) * stride + 2 * padding
+        for transpose_kernel in (3, 4):
+            for output_padding in range(stride):
+                if transpose_kernel + output_padding == difference:
+                    return transpose_kernel, output_padding
+        raise ValueError(f"no kernel and output padding take size {size} to {target}")
+
+    def norm_and_relu(channels: int, weights: str) -> Term[jax.Array, jax.Array]:
+        return norm(
+            n=channels,
+            layer=(weights, GroupNorm(groups=channels // 4, epsilon=1e-5, channelwise_affine=True)),
+        ) >> activation(Relu())
+
+    def down(layer: int, c_in: int, c_out: int) -> Term[jax.Array, jax.Array]:
+        return conv2d(
+            c_in=c_in,
+            c_out=c_out,
+            kernel_size=kernel,
+            stride=stride,
+            padding=padding,
             use_bias=True,
-            weights="decoder_convT1",
-        )
-        >> norm(n=64, layer=("decoder_norm1", GroupNorm(groups=16, epsilon=1e-5, channelwise_affine=True)))
-        >> activation(Relu())
-        >> conv_transpose2d(
-            c_in=64,
-            c_out=32,
-            kernel_size=3,
-            stride=2,
-            padding=1,
-            output_padding=1,
+            weights=f"encoder_conv{layer}",
+        ) >> norm_and_relu(channels=c_out, weights=f"encoder_norm{layer}")
+
+    def up(layer: int, c_in: int, c_out: int, size: int, target: int) -> Term[jax.Array, jax.Array]:
+        transpose_kernel, output_padding = conv_transpose_kernel_for_target(size, target)
+        return conv_transpose2d(
+            c_in=c_in,
+            c_out=c_out,
+            kernel_size=transpose_kernel,
+            stride=stride,
+            padding=padding,
+            output_padding=output_padding,
             use_bias=True,
-            weights="decoder_convT2",
+            weights=f"decoder_convT{layer}",
         )
-        >> norm(n=32, layer=("decoder_norm2", GroupNorm(groups=8, epsilon=1e-5, channelwise_affine=True)))
-        >> activation(Relu())
-        >> conv_transpose2d(
-            c_in=32,
-            c_out=1,
-            kernel_size=3,
-            stride=2,
-            padding=1,
-            output_padding=1,
-            use_bias=True,
-            weights="decoder_convT3",
+
+    sizes = tuple(accumulate(encoder_channels, lambda size, _: conv_out_size(size), initial=image_size))
+    code_channels, code_size = encoder_channels[-1], sizes[-1]
+    code_entries = code_channels * code_size * code_size
+
+    downs = [
+        down(layer, c_in, c_out)
+        for layer, (c_in, c_out) in enumerate(pairwise((image_channels, *encoder_channels)), start=1)
+    ]
+    *hidden_ups, last_up = [
+        up(layer, c_in, c_out, size, target)
+        for layer, ((c_in, c_out), (size, target)) in enumerate(
+            zip(
+                pairwise((code_channels, *decoder_channels, image_channels)),
+                pairwise(reversed(sizes)),
+                strict=True,
+            ),
+            start=1,
         )
+    ]
+    normed_ups = [
+        hidden_up >> norm_and_relu(channels=channels, weights=f"decoder_norm{layer}")
+        for layer, (hidden_up, channels) in enumerate(zip(hidden_ups, decoder_channels, strict=True), start=1)
+    ]
+    return Vae(
+        latent=latent,
+        image=source(name="image", shape=(image_channels, image_size, image_size)),
+        encoder=(
+            reduce(rshift, downs)
+            >> reshape((-1,))
+            >> linear(n_in=code_entries, n=2 * latent, weights=("encoder_out", LecunNormal()))
+            >> bias(shape=(2 * latent,), offset=("encoder_out_bias", Zeros()))
+        ),
+        decoder=(
+            linear(n_in=latent, n=code_entries, weights=("decoder_proj", LecunNormal()))
+            >> bias(shape=(code_entries,), offset=("decoder_proj_bias", Zeros()))
+            >> reshape((code_channels, code_size, code_size))
+            >> reduce(rshift, [*normed_ups, last_up])
+        ),
+        weights=frozenset(
+            {"encoder_out", "encoder_out_bias", "decoder_proj", "decoder_proj_bias"}
+            | {f"encoder_conv{layer}" for layer, _ in enumerate(downs, start=1)}
+            | {f"encoder_norm{layer}" for layer, _ in enumerate(downs, start=1)}
+            | {f"decoder_convT{layer}" for layer, _ in enumerate([*normed_ups, last_up], start=1)}
+            | {f"decoder_norm{layer}" for layer, _ in enumerate(normed_ups, start=1)}
+        ),
     )
 
 
 def vae_reconstruction_and_kl(
-    latent: int,
+    vae: Vae,
     prior: GaussianPrior,
     unlabeled_mask: float,
 ) -> Term[tuple[()], tuple[tuple[jax.Array, jax.Array], tuple[jax.Array, jax.Array]]]:
     reconstruction = paired(
-        main=gaussian_sample("noise") >> vae_decoder(latent=latent),
-        other=vae_image,
+        main=gaussian_sample("noise") >> vae.decoder,
+        other=vae.image,
     ) >> squared_error(
         mask_value=unlabeled_mask,
         reduction=PerExample(),
     )
     divergence = paired(
         main=identity(),
-        other=vae_image,
+        other=vae.image,
     ) >> kl_gaussian(
         prior=prior,
         mask_value=unlabeled_mask,
         reduction=PerExample(),
     )
-    return vae_image >> vae_encoder(latent=latent) >> halves() >> copy() >> (reconstruction @ divergence)
+    return vae.image >> vae.encoder >> halves() >> copy() >> (reconstruction @ divergence)
 
 
 def weighted_elbo(
@@ -145,19 +176,22 @@ def weighted_elbo(
     ) >> add()
 
 
-def vae_latent_mean(latent: int) -> Term[jax.Array, jax.Array]:
-    return vae_encoder(latent=latent) >> halves() >> fst()
+def vae_latent_mean(vae: Vae) -> Term[tuple[()], jax.Array]:
+    return vae.image >> vae.encoder >> halves() >> fst()
 
 
-def vae_labelled_code(latent: int, label_shape: tuple[int, ...]) -> Term[tuple[()], tuple[jax.Array, jax.Array]]:
+def vae_labelled_code(
+    vae: Vae,
+    label_shape: tuple[int, ...],
+) -> Term[tuple[()], tuple[jax.Array, jax.Array]]:
     return paired(
-        main=vae_image >> vae_latent_mean(latent=latent),
+        main=vae_latent_mean(vae=vae),
         other=source(name="label", shape=label_shape),
     )
 
 
 def vae_prior_sampler(
-    latent: int,
+    vae: Vae,
     prior: GaussianPrior,
     samples: int,
     pixels: Pixels,
@@ -170,9 +204,9 @@ def vae_prior_sampler(
                 (
                     source(
                         name="z",
-                        shape=(latent,),
+                        shape=(vae.latent,),
                     )
-                    >> vae_decoder(latent=latent)
+                    >> vae.decoder
                 ).batch(
                     to_map=frozenset({"z"}),
                     size=samples,
@@ -180,7 +214,7 @@ def vae_prior_sampler(
                 >> log("prediction")
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"z", "prediction", RESETS}),
@@ -191,7 +225,7 @@ def vae_prior_sampler(
                 pool=Examples(
                     dataset=PriorDraws(
                         prior=prior,
-                        shape=(latent,),
+                        shape=(vae.latent,),
                         count=samples,
                         seed=0,
                     ),
@@ -215,7 +249,7 @@ def vae_prior_sampler(
 
 
 def vae_latent_sampler(
-    latent: int,
+    vae: Vae,
     label_shape: tuple[int, ...],
     samples: int,
     pool: Pool,
@@ -226,14 +260,14 @@ def vae_latent_sampler(
     return Sampler(
         program=held_out_pass(
             body=(
-                vae_labelled_code(latent=latent, label_shape=label_shape).batch(
+                vae_labelled_code(vae=vae, label_shape=label_shape).batch(
                     to_map=frozenset({"image", "label"}),
                     size=samples,
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"image", "label", "prediction", RESETS}),
@@ -268,7 +302,7 @@ def vae_latent_sampler(
 
 
 def vae_grid_sampler(
-    latent: int,
+    vae: Vae,
     prior: GaussianPrior,
     per_axis: int,
     pixels: Pixels,
@@ -279,16 +313,16 @@ def vae_grid_sampler(
         program=held_out_pass(
             body=(
                 paired(
-                    main=source(name="z", shape=(latent,)) >> vae_decoder(latent=latent),
-                    other=source(name="z", shape=(latent,)),
+                    main=source(name="z", shape=(vae.latent,)) >> vae.decoder,
+                    other=source(name="z", shape=(vae.latent,)),
                 ).batch(
                     to_map=frozenset({"z"}),
-                    size=per_axis**latent,
+                    size=per_axis**vae.latent,
                 )
                 >> (log("prediction") @ log("point"))
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"z", "prediction", "point", RESETS}),
@@ -298,7 +332,7 @@ def vae_grid_sampler(
             DataStream(
                 pool=Examples(
                     dataset=Grid(
-                        dimensions=latent,
+                        dimensions=vae.latent,
                         low=0.05,
                         high=0.95,
                         per_axis=per_axis,
@@ -329,7 +363,7 @@ def vae_grid_sampler(
 
 
 def vae_interpolation_sampler(
-    latent: int,
+    vae: Vae,
     pairs: int,
     steps: int,
     pool: Pool,
@@ -348,13 +382,13 @@ def vae_interpolation_sampler(
             body=(
                 (
                     paired(
-                        main=(vae_image >> vae_latent_mean(latent=latent)).rename(
+                        main=vae_latent_mean(vae=vae).rename(
                             prefixed(
                                 names=frozenset({"image"}),
                                 prefix="from_",
                             )
                         ),
-                        other=(vae_image >> vae_latent_mean(latent=latent)).rename(
+                        other=vae_latent_mean(vae=vae).rename(
                             prefixed(
                                 names=frozenset({"image"}),
                                 prefix="to_",
@@ -362,7 +396,7 @@ def vae_interpolation_sampler(
                         ),
                     )
                     >> interpolate(steps=steps)
-                    >> vae_decoder(latent=latent).batch(
+                    >> vae.decoder.batch(
                         to_map=frozenset(),
                         size=steps,
                     )
@@ -373,7 +407,7 @@ def vae_interpolation_sampler(
                 >> log("prediction")
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"from_image", "to_image", "prediction", RESETS}),
@@ -410,7 +444,7 @@ def vae_interpolation_sampler(
 
 
 def vae_disentanglement_sampler(
-    latent: int,
+    vae: Vae,
     label_shape: tuple[int, ...],
     samples: int,
     pool: Pool,
@@ -422,14 +456,14 @@ def vae_disentanglement_sampler(
     return Sampler(
         program=held_out_pass(
             body=(
-                vae_labelled_code(latent=latent, label_shape=label_shape).batch(
+                vae_labelled_code(vae=vae, label_shape=label_shape).batch(
                     to_map=frozenset({"image", "label"}),
                     size=samples,
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"image", "label", "prediction", RESETS}),
@@ -465,7 +499,7 @@ def vae_disentanglement_sampler(
 
 
 def vae_deformation_sampler(
-    latent: int,
+    vae: Vae,
     per_axis: int,
     pool: Pool,
     label_names: tuple[str, str],
@@ -475,14 +509,14 @@ def vae_deformation_sampler(
     return Sampler(
         program=held_out_pass(
             body=(
-                vae_labelled_code(latent=latent, label_shape=(2,)).batch(
+                vae_labelled_code(vae=vae, label_shape=(2,)).batch(
                     to_map=frozenset({"image", "label"}),
                     size=per_axis**2,
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()
             ),
-            trained=(VAE_WEIGHTS, Fresh()),
+            trained=(vae.weights, Fresh()),
             to_reset=VAE_CARRIED,
             prng=RESETS,
             own=frozenset({"image", "label", "prediction", RESETS}),

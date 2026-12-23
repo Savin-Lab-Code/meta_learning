@@ -153,7 +153,7 @@ oho_rnn32 = oho(
         rule=changed(
             rule=rtrl(
                 targets=RNN32_META_TARGETS,
-                states=rnn32_inner.state,
+                states=RNN32_WEIGHTS,
                 influence="influence_of_lr",
             ),
             changes=(
@@ -279,8 +279,16 @@ VAE_DISENTANGLEMENT_SAMPLES = 10_000
 VAE_META_TARGETS = frozenset({"beta", "lr", "wd"})
 VAE_PADDING = {"image": UNLABELED_MASK, "label": LABEL_MASK}
 
-vae_example = vae_reconstruction_and_kl(
+vae_network = strided_vae(
     latent=VAE_LATENT,
+    image_channels=1,
+    image_size=28,
+    encoder_channels=(32, 64, 128),
+    decoder_channels=(64, 32),
+)
+VAE_WEIGHTS = vae_network.weights
+vae_example = vae_reconstruction_and_kl(
+    vae=vae_network,
     prior=VAE_PRIOR,
     unlabeled_mask=UNLABELED_MASK,
 )
@@ -370,7 +378,7 @@ VAE_BASELINE = Experiment(
     ),
     samplers=(
         vae_prior_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             prior=VAE_PRIOR,
             samples=VAE_PRIOR_SAMPLES,
             pixels=vae_train_data.pixels,
@@ -378,7 +386,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
             pool=vae_train_stream.pool,
@@ -387,7 +395,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
             pool=vae_validation_stream.pool,
@@ -396,7 +404,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_LATENT_SAMPLES,
             pool=vae_test_stream.pool,
@@ -405,7 +413,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_grid_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             prior=VAE_PRIOR,
             per_axis=VAE_GRID_PER_AXIS,
             pixels=vae_train_data.pixels,
@@ -413,7 +421,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_interpolation_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             pairs=VAE_INTERPOLATION_PAIRS,
             steps=VAE_INTERPOLATION_STEPS,
             pool=Examples(dataset=vae_train_data, names=("image", "label")),
@@ -422,7 +430,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=vae_train_stream.pool,
@@ -432,7 +440,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=vae_validation_stream.pool,
@@ -442,7 +450,7 @@ VAE_BASELINE = Experiment(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=vae_test_stream.pool,
@@ -514,7 +522,7 @@ oho_vae = oho(
         rule=changed(
             rule=rtrl(
                 targets=VAE_META_TARGETS,
-                states=vae_oho_inner.state,
+                states=VAE_WEIGHTS,
                 influence="influence_of_hyperparameters",
             ),
             changes=(
@@ -629,7 +637,7 @@ SOS_BASELINE = replace(
     log_title="sos_baseline",
     samplers=(
         vae_prior_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             prior=VAE_PRIOR,
             samples=SOS_PRIOR_SAMPLES,
             pixels=Raw(),
@@ -637,7 +645,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
             pool=sos_train_stream.pool,
@@ -646,7 +654,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
             pool=sos_validation_stream.pool,
@@ -655,7 +663,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_latent_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_LATENT_SAMPLES,
             pool=sos_test_stream.pool,
@@ -664,7 +672,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_deformation_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             per_axis=SOS_GRID_PER_AXIS,
             pool=Examples(
                 dataset=replace(
@@ -678,7 +686,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=sos_train_stream.pool,
@@ -688,7 +696,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=sos_validation_stream.pool,
@@ -698,7 +706,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_disentanglement_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             label_shape=(2,),
             samples=VAE_DISENTANGLEMENT_SAMPLES,
             pool=sos_test_stream.pool,
@@ -708,7 +716,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_grid_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             prior=VAE_PRIOR,
             per_axis=VAE_GRID_PER_AXIS,
             pixels=Raw(),
@@ -716,7 +724,7 @@ SOS_BASELINE = replace(
             every=10,
         ),
         vae_interpolation_sampler(
-            latent=VAE_LATENT,
+            vae=vae_network,
             pairs=VAE_INTERPOLATION_PAIRS,
             steps=VAE_INTERPOLATION_STEPS,
             pool=sos_train_stream.pool,
@@ -796,7 +804,7 @@ oho_sos = oho(
         rule=changed(
             rule=rtrl(
                 targets=VAE_META_TARGETS,
-                states=sos_oho_inner.state,
+                states=VAE_WEIGHTS,
                 influence="influence_of_hyperparameters",
             ),
             changes=(
@@ -827,6 +835,259 @@ OHO_SOS_EVALUATION = replace(
 OHO_SOS_TRIAL = Trial(
     training=OHO_SOS,
     evaluation=OHO_SOS_EVALUATION,
+)
+
+LOWCAP_POOL = 50_000
+LOWCAP_TEST_BATCHES = math.ceil(LOWCAP_POOL / VAE_TEST_BATCH)
+LOWCAP_HOLE = Region(x_low=9.0, x_high=19.0, y_low=9.0, y_high=19.0)
+LOWCAP_HOLE_LEFT = Region(x_low=9.0, x_high=14.0, y_low=9.0, y_high=19.0)
+LOWCAP_HOLE_RIGHT = Region(x_low=14.0, x_high=19.0, y_low=9.0, y_high=19.0)
+LOWCAP_CLIP = SoftNormClip(
+    bound=1.0,
+    ema_decay=0.9,
+    headroom=1.0,
+    init_ema=0.0,
+    eps_root=1e-8,
+)
+
+lowcap_train_stream, lowcap_validation_stream, lowcap_test_stream = three_streams(
+    train=Examples(
+        dataset=replace(sos_train_data, centers=Outside(region=LOWCAP_HOLE, count=LOWCAP_POOL)),
+        names=("image", "label"),
+    ),
+    validation=Examples(
+        dataset=replace(sos_validation_data, centers=Inside(region=LOWCAP_HOLE_LEFT, count=LOWCAP_POOL)),
+        names=("image", "label"),
+    ),
+    test=Examples(
+        dataset=replace(sos_test_data, centers=Inside(region=LOWCAP_HOLE_RIGHT, count=LOWCAP_POOL)),
+        names=("image", "label"),
+    ),
+    shuffle=True,
+    padding=SOS_PADDING,
+    picking=(),
+    test_seed=Fixed(seed=0),
+)
+lowcap_network = strided_vae(
+    latent=VAE_LATENT,
+    image_channels=1,
+    image_size=28,
+    encoder_channels=(64, 128, 256),
+    decoder_channels=(16, 8),
+)
+LOWCAP_WEIGHTS = lowcap_network.weights
+lowcap_example = vae_reconstruction_and_kl(
+    vae=lowcap_network,
+    prior=VAE_PRIOR,
+    unlabeled_mask=UNLABELED_MASK,
+)
+lowcap_elbo = weighted_elbo(beta=1.0)
+lowcap_held_out_elbo = weighted_elbo(beta=0.0)
+lowcap_inner = sgd(
+    trained=(LOWCAP_WEIGHTS, Fresh()),
+    learning_rate=("lr", Constant(0.00001)),
+    weight_decay=("wd", Constant(0.000001)),
+    momentum=("mom", Constant(0.0)),
+    optstate="opt",
+).tensor(
+    storing(
+        trained=(frozenset({"clip"}), Fresh()),
+        optstate="clip_opt",
+    )
+)
+lowcap_meta = projected(
+    opt=gradient_logged(
+        opt=adam(
+            trained=(VAE_META_TARGETS, Fresh()),
+            learning_rate=("meta_lr", Constant(0.0001)),
+            weight_decay=("meta_wd", Constant(0.0)),
+            momentum=("meta_mom", Constant(0.9)),
+            b2=0.999,
+            eps=1e-8,
+            eps_root=0.0,
+            optstate="meta_opt",
+        ),
+        logs=(("hypergradient", Values()),),
+    ),
+    names=VAE_META_TARGETS,
+    low=0.0,
+    high=math.inf,
+)
+sos_beta_oho_lowcap_dec = oho(
+    training=batched_loss(
+        example=lowcap_example,
+        mapped=VAE_MAPPED,
+        size=VAE_TRAIN_BATCH,
+        reduce=lowcap_elbo,
+    ).reparam(
+        gradient_clip(
+            names=LOWCAP_WEIGHTS,
+            kind=LOWCAP_CLIP,
+            memory="clip",
+        )
+    ),
+    validation=batched_loss(
+        example=lowcap_example,
+        mapped=VAE_MAPPED,
+        size=VAE_VALIDATION_BATCH,
+        reduce=lowcap_held_out_elbo,
+    ).reparam(
+        gradient_clip(
+            names=LOWCAP_WEIGHTS,
+            kind=LOWCAP_CLIP,
+            memory="clip",
+        )
+    ),
+    test=batched_loss(
+        example=lowcap_example,
+        mapped=VAE_MAPPED,
+        size=VAE_TEST_BATCH,
+        reduce=lowcap_held_out_elbo,
+    ),
+    weights=LOWCAP_WEIGHTS,
+    train_to_reset=VAE_CARRIED,
+    validation_to_reset=VAE_CARRIED,
+    test_to_reset=VAE_CARRIED,
+    train_own=VAE_OWN | {"clip"},
+    validation_own=VAE_HELD_OUT_OWN | {"clip"},
+    test_own=VAE_HELD_OUT_OWN,
+    targets=VAE_META_TARGETS,
+    inner=lowcap_inner,
+    inner_steps=Once(),
+    rule=rtrl(
+        targets=VAE_META_TARGETS,
+        states=LOWCAP_WEIGHTS | {"clip"},
+        influence="influence_of_hyperparameters",
+    ),
+    after_step=influence_observed(
+        influence="influence_of_hyperparameters",
+        targets=VAE_META_TARGETS,
+        logs=(("influence_norm", L2()),),
+    ),
+    meta=lowcap_meta,
+)
+sos_beta_oho_lowcap_dec_evaluated = whole_pool_test(
+    example=lowcap_example,
+    mapped=VAE_MAPPED,
+    batch=VAE_TEST_BATCH,
+    batches=LOWCAP_TEST_BATCHES,
+    reduce=lowcap_held_out_elbo,
+    weights=LOWCAP_WEIGHTS,
+    to_reset=VAE_CARRIED,
+    own=VAE_HELD_OUT_OWN,
+)
+SOS_BETA_OHO_LOWCAP_DEC = replace(
+    SOS_BASELINE,
+    program=sos_beta_oho_lowcap_dec,
+    streams=(lowcap_train_stream, lowcap_validation_stream, lowcap_test_stream),
+    log_title="sos_beta_oho_lowcap_dec",
+    samplers=(
+        vae_prior_sampler(
+            vae=lowcap_network,
+            prior=VAE_PRIOR,
+            samples=SOS_PRIOR_SAMPLES,
+            pixels=Raw(),
+            unlabeled_mask=UNLABELED_MASK,
+            every=10,
+        ),
+        vae_latent_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_LATENT_SAMPLES,
+            pool=lowcap_train_stream.pool,
+            title="train_vae_latent",
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_latent_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_LATENT_SAMPLES,
+            pool=lowcap_validation_stream.pool,
+            title="val_vae_latent",
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_latent_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_LATENT_SAMPLES,
+            pool=lowcap_test_stream.pool,
+            title="test_vae_latent",
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_deformation_sampler(
+            vae=lowcap_network,
+            per_axis=SOS_GRID_PER_AXIS,
+            pool=Examples(
+                dataset=replace(
+                    sos_train_data,
+                    centers=OnGrid(region=SOS_WHOLE, per_axis=SOS_GRID_PER_AXIS),
+                ),
+                names=("image", "label"),
+            ),
+            label_names=("cx", "cy"),
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_disentanglement_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_DISENTANGLEMENT_SAMPLES,
+            pool=lowcap_train_stream.pool,
+            title="train_disentanglement",
+            metrics=SOS_DISENTANGLEMENT_METRICS,
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_disentanglement_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_DISENTANGLEMENT_SAMPLES,
+            pool=lowcap_validation_stream.pool,
+            title="val_disentanglement",
+            metrics=SOS_DISENTANGLEMENT_METRICS,
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_disentanglement_sampler(
+            vae=lowcap_network,
+            label_shape=(2,),
+            samples=VAE_DISENTANGLEMENT_SAMPLES,
+            pool=lowcap_test_stream.pool,
+            title="test_disentanglement",
+            metrics=SOS_DISENTANGLEMENT_METRICS,
+            padding=SOS_PADDING,
+            every=10,
+        ),
+        vae_grid_sampler(
+            vae=lowcap_network,
+            prior=VAE_PRIOR,
+            per_axis=VAE_GRID_PER_AXIS,
+            pixels=Raw(),
+            unlabeled_mask=UNLABELED_MASK,
+            every=10,
+        ),
+        vae_interpolation_sampler(
+            vae=lowcap_network,
+            pairs=VAE_INTERPOLATION_PAIRS,
+            steps=VAE_INTERPOLATION_STEPS,
+            pool=lowcap_train_stream.pool,
+            pixels=Raw(),
+            padding=SOS_PADDING,
+            every=10,
+        ),
+    ),
+)
+SOS_BETA_OHO_LOWCAP_DEC_EVALUATION = evaluated_once(
+    training=SOS_BETA_OHO_LOWCAP_DEC,
+    program=sos_beta_oho_lowcap_dec_evaluated,
+    stream=lowcap_test_stream,
+)
+SOS_BETA_OHO_LOWCAP_DEC_TRIAL = Trial(
+    training=SOS_BETA_OHO_LOWCAP_DEC,
+    evaluation=SOS_BETA_OHO_LOWCAP_DEC_EVALUATION,
 )
 
 MEMSCAN_PIXELS = 28 * 28
