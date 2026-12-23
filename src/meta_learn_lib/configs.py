@@ -842,13 +842,6 @@ LOWCAP_TEST_BATCHES = math.ceil(LOWCAP_POOL / VAE_TEST_BATCH)
 LOWCAP_HOLE = Region(x_low=9.0, x_high=19.0, y_low=9.0, y_high=19.0)
 LOWCAP_HOLE_LEFT = Region(x_low=9.0, x_high=14.0, y_low=9.0, y_high=19.0)
 LOWCAP_HOLE_RIGHT = Region(x_low=14.0, x_high=19.0, y_low=9.0, y_high=19.0)
-LOWCAP_CLIP = SoftNormClip(
-    bound=1.0,
-    ema_decay=0.9,
-    headroom=1.0,
-    init_ema=0.0,
-    eps_root=1e-8,
-)
 
 lowcap_train_stream, lowcap_validation_stream, lowcap_test_stream = three_streams(
     train=Examples(
@@ -889,11 +882,6 @@ lowcap_inner = sgd(
     weight_decay=("wd", Constant(0.000001)),
     momentum=("mom", Constant(0.0)),
     optstate="opt",
-).tensor(
-    storing(
-        trained=(frozenset({"clip"}), Fresh()),
-        optstate="clip_opt",
-    )
 )
 lowcap_meta = projected(
     opt=gradient_logged(
@@ -922,7 +910,7 @@ sos_beta_oho_lowcap_dec = oho(
     ).reparam(
         gradient_clip(
             names=LOWCAP_WEIGHTS,
-            kind=LOWCAP_CLIP,
+            kind=HardClip(1.0),
             memory="clip",
         )
     ),
@@ -931,12 +919,6 @@ sos_beta_oho_lowcap_dec = oho(
         mapped=VAE_MAPPED,
         size=VAE_VALIDATION_BATCH,
         reduce=lowcap_held_out_elbo,
-    ).reparam(
-        gradient_clip(
-            names=LOWCAP_WEIGHTS,
-            kind=LOWCAP_CLIP,
-            memory="clip",
-        )
     ),
     test=batched_loss(
         example=lowcap_example,
@@ -949,15 +931,21 @@ sos_beta_oho_lowcap_dec = oho(
     validation_to_reset=VAE_CARRIED,
     test_to_reset=VAE_CARRIED,
     train_own=VAE_OWN | {"clip"},
-    validation_own=VAE_HELD_OUT_OWN | {"clip"},
+    validation_own=VAE_HELD_OUT_OWN,
     test_own=VAE_HELD_OUT_OWN,
     targets=VAE_META_TARGETS,
     inner=lowcap_inner,
     inner_steps=Once(),
-    rule=rtrl(
-        targets=VAE_META_TARGETS,
-        states=LOWCAP_WEIGHTS | {"clip"},
-        influence="influence_of_hyperparameters",
+    rule=changed(
+        rule=rtrl(
+            targets=VAE_META_TARGETS,
+            states=LOWCAP_WEIGHTS,
+            influence="influence_of_hyperparameters",
+        ),
+        changes=(
+            Damped(mu=1e-4),
+            Mixed(beta=0.1),
+        ),
     ),
     after_step=influence_observed(
         influence="influence_of_hyperparameters",
