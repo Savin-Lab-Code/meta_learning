@@ -1,15 +1,17 @@
+import hashlib
+import itertools
+import math
 import os
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import overload
-import grain
+import filelock
 import jax
 import jax.numpy as jnp
 import numpy as np
 import torch
 import torchvision
-from PIL import Image
 from plum import dispatch
 
 from ..choices.cuts import Cut, cut
@@ -115,6 +117,12 @@ class ArrayFiles(Dataset):
 
 
 @dataclass(frozen=True)
+class OnDisk(Dataset):
+    of: Dataset
+    directory: str
+
+
+@dataclass(frozen=True)
 class PriorDraws(Dataset):
     prior: Prior
     shape: tuple[int, ...]
@@ -174,6 +182,101 @@ class Grid(Dataset):
     spacing: Spacing
 
 
+@dataclass(frozen=True)
+class Column:
+    count: int
+    shape: tuple[int, ...]
+    dtype: np.dtype
+    examples: Callable[[np.ndarray], np.ndarray]
+    windows: Callable[[np.ndarray, np.ndarray], np.ndarray]
+    pick: Callable[[np.ndarray], "Column"]
+
+
+def in_ram(array: np.ndarray) -> Column:
+    return Column(
+        count=len(array),
+        shape=array.shape[1:],
+        dtype=array.dtype,
+        examples=lambda rows: array[rows],
+        windows=lambda rows, steps: array[rows[:, None], steps],
+        pick=lambda numbers: in_ram(array[numbers]),
+    )
+
+
+def when_needed(
+    count: int,
+    shape: tuple[int, ...],
+    dtype: np.dtype,
+    examples: Callable[[np.ndarray], np.ndarray],
+    windows: Callable[[np.ndarray, np.ndarray], np.ndarray],
+) -> Column:
+    return Column(
+        count=count,
+        shape=shape,
+        dtype=dtype,
+        examples=examples,
+        windows=windows,
+        pick=lambda numbers: when_needed(
+            count=len(numbers),
+            shape=shape,
+            dtype=dtype,
+            examples=lambda rows: examples(numbers[rows]),
+            windows=lambda rows, steps: windows(numbers[rows], steps),
+        ),
+    )
+
+
+def made_whole(
+    count: int,
+    shape: tuple[int, ...],
+    dtype: np.dtype,
+    examples: Callable[[np.ndarray], np.ndarray],
+) -> Column:
+    def windows(rows: np.ndarray, steps: np.ndarray) -> np.ndarray:
+        wanted, where = np.unique(rows, return_inverse=True)
+        return examples(wanted)[where[:, None], steps]
+
+    return when_needed(count=count, shape=shape, dtype=dtype, examples=examples, windows=windows)
+
+
+def compiled(make: Callable[..., jax.Array]) -> Callable[..., np.ndarray]:
+    many = jax.jit(jax.vmap(make))
+
+    def run(*numbers: np.ndarray) -> np.ndarray:
+        asked = len(numbers[0])
+        room = 2 ** math.ceil(math.log2(asked))
+        return np.asarray(many(*(np.resize(each, (room, *each.shape[1:])) for each in numbers)))[:asked]
+
+    return run
+
+
+def made_by_example(
+    example: Callable[[PRNG], tuple[jax.Array, ...]],
+    key: PRNG,
+    count: int,
+) -> tuple[Column, ...]:
+    def column(place: int, one: jax.ShapeDtypeStruct) -> Column:
+        return made_whole(
+            count=count,
+            shape=one.shape,
+            dtype=one.dtype,
+            examples=compiled(lambda row: example(PRNG(jax.random.fold_in(key, row)))[place]),
+        )
+
+    return tuple(column(place, one) for place, one in enumerate(jax.eval_shape(example, key)))
+
+
+def from_file(path: str) -> Column:
+    array = np.load(path, mmap_mode="r")
+    return when_needed(
+        count=len(array),
+        shape=array.shape[1:],
+        dtype=array.dtype,
+        examples=lambda rows: array[rows],
+        windows=lambda rows, steps: array[rows[:, None], steps],
+    )
+
+
 @overload
 def pixel_function(kind: Normalize) -> Callable[[torch.Tensor], torch.Tensor]:
     return torchvision.transforms.Normalize(kind.mean, kind.std)
@@ -229,20 +332,6 @@ def inverse_pixel_function(kind: Pixels) -> Callable[[np.ndarray], np.ndarray]:
     raise TypeError(f"no inverse pixel function for {type(kind).__name__}")
 
 
-def with_spurious_pixel(example: tuple[Image.Image, int]) -> tuple[Image.Image, int]:
-    image, label = example
-    pixels = np.array(image)
-    at = (label * 10) % pixels.shape[0]
-    pixels[at, at] = 255
-    return Image.fromarray(pixels), label
-
-
-def inside(region: Region, points: np.ndarray) -> np.ndarray:
-    across = (region.x_low <= points[:, 0]) & (points[:, 0] <= region.x_high)
-    down = (region.y_low <= points[:, 1]) & (points[:, 1] <= region.y_high)
-    return across & down
-
-
 @overload
 def center_points(kind: Everywhere, grid_size: int, rng: np.random.Generator) -> np.ndarray:
     return rng.uniform(0.0, grid_size, (kind.count, 2))
@@ -257,10 +346,15 @@ def center_points(kind: Inside, grid_size: int, rng: np.random.Generator) -> np.
 
 @overload
 def center_points(kind: Outside, grid_size: int, rng: np.random.Generator) -> np.ndarray:
+    def inside(points: np.ndarray) -> np.ndarray:
+        across = (kind.region.x_low <= points[:, 0]) & (points[:, 0] <= kind.region.x_high)
+        down = (kind.region.y_low <= points[:, 1]) & (points[:, 1] <= kind.region.y_high)
+        return across & down
+
     kept = np.empty((0, 2))
     while len(kept) < kind.count:
         candidates = rng.uniform(0.0, grid_size, (2 * kind.count, 2))
-        kept = np.concatenate([kept, candidates[~inside(kind.region, candidates)]])
+        kept = np.concatenate([kept, candidates[~inside(candidates)]])
     return kept[: kind.count]
 
 
@@ -279,23 +373,6 @@ def center_points(kind: Centers, grid_size: int, rng: np.random.Generator) -> np
 @dispatch
 def center_points(kind: Centers, grid_size: int, rng: np.random.Generator) -> np.ndarray:
     raise TypeError(f"no center points for {type(kind).__name__}")
-
-
-def cross(grid_size: int, sigma_x: float, sigma_y: float, center: np.ndarray) -> np.ndarray:
-    across, down = np.meshgrid(np.arange(grid_size), np.arange(grid_size), indexing="xy")
-    center_x, center_y = center
-    vertical = 0.5 * np.exp(-((across - center_x) ** 2) / (4 * sigma_x**2))
-    horizontal = 0.5 * np.exp(-((down - center_y) ** 2) / (4 * sigma_y**2))
-    return (vertical + horizontal)[None].astype(np.float32)
-
-
-def generated(
-    example: Callable[[PRNG], tuple[jax.Array, ...]],
-    key: PRNG,
-    count: int,
-) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    fields = tuple(np.asarray(field) for field in jax.vmap(example)(PRNG(jax.random.split(key, count))))
-    return grain.MapDataset.range(count).map(lambda row: tuple(field[row] for field in fields))
 
 
 @overload
@@ -329,42 +406,6 @@ def image_files(kind: ImageFiles, root: str) -> torchvision.datasets.VisionDatas
 
 
 @overload
-def load(kind: ImageFiles, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    examples = grain.MapDataset.source(image_files(kind, root))
-    marked = examples.map(with_spurious_pixel) if kind.spurious_pixel else examples
-    to_pixels = torchvision.transforms.Compose([torchvision.transforms.ToTensor(), pixel_function(kind.pixels)])
-    return marked.map(lambda example: (cut(kind.cut, to_pixels(example[0]).numpy()), np.asarray(example[1])))
-
-
-@overload
-def load(kind: ImageFolder, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    to_pixels = torchvision.transforms.Compose(
-        [
-            torchvision.transforms.Resize(max(kind.height, kind.width)),
-            torchvision.transforms.CenterCrop((kind.height, kind.width)),
-            torchvision.transforms.ToTensor(),
-            pixel_function(kind.pixels),
-        ]
-    )
-    files = torchvision.datasets.ImageFolder(root=os.path.join(root, kind.directory), transform=to_pixels)
-    examples = grain.MapDataset.source(files)
-    return examples.map(lambda example: (cut(kind.cut, example[0].numpy()), np.asarray(example[1])))
-
-
-@overload
-def load(kind: ArrayFiles, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    arrays = [np.load(os.path.join(root, file), mmap_mode="r") for file in kind.files]
-    return grain.MapDataset.range(len(arrays[0])).map(lambda row: tuple(np.asarray(array[row]) for array in arrays))
-
-
-@overload
-def load(kind: PriorDraws, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    key = PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"prior draws"), kind.seed)))
-    draws = np.asarray(draw_function(kind.prior)(key, (kind.count, *kind.shape)))
-    return grain.MapDataset.range(kind.count).map(lambda row: (draws[row],))
-
-
-@overload
 def axis_values(kind: Uniform, evenly_spaced: np.ndarray) -> np.ndarray:
     return evenly_spaced
 
@@ -385,23 +426,137 @@ def axis_values(kind: Spacing, evenly_spaced: np.ndarray) -> np.ndarray:
 
 
 @overload
-def load(kind: Grid, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    along_one_axis = axis_values(kind.spacing, np.linspace(kind.low, kind.high, kind.per_axis))
-    every_axis = np.meshgrid(*([along_one_axis] * kind.dimensions), indexing="ij")
-    points = np.stack(every_axis, axis=-1).reshape(-1, kind.dimensions).astype(np.float32)
-    return grain.MapDataset.range(len(points)).map(lambda row: (points[row],))
+def load(kind: ImageFiles, root: str, global_seed: int) -> tuple[Column, ...]:
+    files = image_files(kind, root)
+    labels = np.asarray(files.targets)
+    stored = np.asarray(files.data)
+    images = stored.reshape(*stored.shape[:3], -1)
+    to_pixels = pixel_function(kind.pixels)
+
+    def pixels(rows: np.ndarray) -> np.ndarray:
+        found = images[rows]
+        if kind.spurious_pixel:
+            at = (labels[rows] * 10) % found.shape[1]
+            found[np.arange(len(rows)), at, at] = 255
+        channels_first = torch.from_numpy(found).permute(0, 3, 1, 2).contiguous()
+        return np.stack([cut(kind.cut, image) for image in to_pixels(channels_first.float().div(255)).numpy()])
+
+    one = pixels(np.arange(1))
+    return (
+        made_whole(count=len(images), shape=one.shape[1:], dtype=one.dtype, examples=pixels),
+        in_ram(labels),
+    )
 
 
 @overload
-def load(kind: Sos, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+def load(kind: ImageFolder, root: str, global_seed: int) -> tuple[Column, ...]:
+    to_pixels = torchvision.transforms.Compose(
+        [
+            torchvision.transforms.Resize(max(kind.height, kind.width)),
+            torchvision.transforms.CenterCrop((kind.height, kind.width)),
+            torchvision.transforms.ToTensor(),
+            pixel_function(kind.pixels),
+        ]
+    )
+    files = torchvision.datasets.ImageFolder(root=os.path.join(root, kind.directory), transform=to_pixels)
+
+    def pixels(rows: np.ndarray) -> np.ndarray:
+        return np.stack([cut(kind.cut, files[row][0].numpy()) for row in rows.tolist()])
+
+    one = pixels(np.arange(1))
+    return (
+        made_whole(count=len(files), shape=one.shape[1:], dtype=one.dtype, examples=pixels),
+        in_ram(np.asarray(files.targets)),
+    )
+
+
+@overload
+def load(kind: ArrayFiles, root: str, global_seed: int) -> tuple[Column, ...]:
+    return tuple(from_file(os.path.join(root, file)) for file in kind.files)
+
+
+@overload
+def load(kind: OnDisk, root: str, global_seed: int) -> tuple[Column, ...]:
+    recipe = hashlib.sha256(repr((kind.of, global_seed)).encode()).hexdigest()
+    directory = os.path.join(root, kind.directory, recipe)
+    os.makedirs(directory, exist_ok=True)
+    at_once = 2**26
+
+    def write(column: Column, path: str) -> None:
+        bytes_of_one = column.dtype.itemsize * math.prod(column.shape)
+        file = np.lib.format.open_memmap(path, mode="w+", dtype=column.dtype, shape=(column.count, *column.shape))
+        for some_rows in itertools.batched(range(column.count), math.ceil(at_once / bytes_of_one)):
+            rows = np.asarray(some_rows)
+            if bytes_of_one <= at_once:
+                file[rows] = column.examples(rows)
+            else:
+                length, *_ = column.shape
+                for some_steps in itertools.batched(range(length), math.ceil(at_once * length / bytes_of_one)):
+                    steps = np.asarray([some_steps])
+                    file[rows[:, None], steps] = column.windows(rows, steps)
+        file.flush()
+
+    def written(place: int, column: Column) -> Column:
+        path = os.path.join(directory, f"{place}.npy")
+        unfinished = path + ".unfinished"
+        with filelock.FileLock(path + ".lock"):
+            if not os.path.exists(path):
+                write(column, unfinished)
+                os.replace(unfinished, path)
+        return from_file(path)
+
+    return tuple(written(place, column) for place, column in enumerate(load(kind.of, root, global_seed)))
+
+
+@overload
+def load(kind: PriorDraws, root: str, global_seed: int) -> tuple[Column, ...]:
+    key = PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"prior draws"), kind.seed)))
+    draw = draw_function(kind.prior)
+    return made_by_example(lambda row_key: (draw(row_key, kind.shape),), key, kind.count)
+
+
+@overload
+def load(kind: Grid, root: str, global_seed: int) -> tuple[Column, ...]:
+    along_one_axis = axis_values(kind.spacing, np.linspace(kind.low, kind.high, kind.per_axis)).astype(np.float32)
+    sides = (kind.per_axis,) * kind.dimensions
+
+    def points(rows: np.ndarray) -> np.ndarray:
+        return np.stack([along_one_axis[places] for places in np.unravel_index(rows, sides)], axis=1)
+
+    return (
+        made_whole(
+            count=math.prod(sides),
+            shape=(kind.dimensions,),
+            dtype=along_one_axis.dtype,
+            examples=points,
+        ),
+    )
+
+
+@overload
+def load(kind: Sos, root: str, global_seed: int) -> tuple[Column, ...]:
     rng = np.random.default_rng(fold_in(global_seed, zlib.crc32(b"sos"), kind.seed))
     centers = center_points(kind.centers, kind.grid_size, rng).astype(np.float32)
-    examples = grain.MapDataset.range(len(centers))
-    return examples.map(lambda row: (cross(kind.grid_size, kind.sigma_x, kind.sigma_y, centers[row]), centers[row]))
+    across, down = np.meshgrid(np.arange(kind.grid_size), np.arange(kind.grid_size), indexing="xy")
+
+    def cross(center: np.ndarray) -> np.ndarray:
+        center_x, center_y = center
+        vertical = 0.5 * np.exp(-((across - center_x) ** 2) / (4 * kind.sigma_x**2))
+        horizontal = 0.5 * np.exp(-((down - center_y) ** 2) / (4 * kind.sigma_y**2))
+        return (vertical + horizontal)[None].astype(np.float32)
+
+    def images(rows: np.ndarray) -> np.ndarray:
+        return np.stack([cross(center) for center in centers[rows]])
+
+    one = images(np.arange(1))
+    return (
+        made_whole(count=len(centers), shape=one.shape[1:], dtype=one.dtype, examples=images),
+        in_ram(centers),
+    )
 
 
 @overload
-def load(kind: NtmCopy, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+def load(kind: NtmCopy, root: str, global_seed: int) -> tuple[Column, ...]:
     def example(key: PRNG) -> tuple[jax.Array, jax.Array]:
         length_key, pattern_key = jax.random.split(key)
         length = jax.random.randint(length_key, (), kind.min_length, kind.max_length + 1)
@@ -419,28 +574,48 @@ def load(kind: NtmCopy, root: str, global_seed: int) -> grain.MapDataset[tuple[n
         return inputs, targets
 
     key = PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"ntm copy"), kind.seed)))
-    return generated(example, key, kind.count)
+    return made_by_example(example, key, kind.count)
 
 
 @overload
-def load(kind: DelayAdd, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
-    def example(key: PRNG) -> tuple[jax.Array, jax.Array]:
-        shown = jax.random.bernoulli(key, 0.5, (kind.bits,)).astype(jnp.float32)
-        answer = 0.5 + 0.5 * jnp.roll(shown, kind.first_delay) - 0.25 * jnp.roll(shown, kind.second_delay)
-        answerable = jnp.arange(kind.bits) >= max(kind.first_delay, kind.second_delay)
-        inputs = jnp.stack([shown, 1 - shown], axis=1)
-        targets = jnp.where(answerable[:, None], jnp.stack([answer, 1 - answer], axis=1), kind.mask_value)
-        return jnp.repeat(inputs, kind.stretch, axis=0), jnp.repeat(targets, kind.stretch, axis=0)
+def load(kind: DelayAdd, root: str, global_seed: int) -> tuple[Column, ...]:
+    def one_step(row_key: PRNG, step: jax.Array) -> tuple[jax.Array, jax.Array]:
+        def shown(bit: jax.Array) -> jax.Array:
+            return jax.random.bernoulli(jax.random.fold_in(row_key, bit), 0.5).astype(jnp.float32)
+
+        bit = jnp.floor_divide(step, kind.stretch)
+        now = shown(bit)
+        answer = 0.5 + 0.5 * shown(bit - kind.first_delay) - 0.25 * shown(bit - kind.second_delay)
+        answerable = bit >= max(kind.first_delay, kind.second_delay)
+        target = jnp.where(answerable, jnp.stack([answer, 1 - answer]), kind.mask_value)
+        return jnp.stack([now, 1 - now]), target
 
     key = PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"delay add"), kind.seed)))
-    return generated(example, key, kind.count)
+    length = kind.bits * kind.stretch
+
+    def column(place: int, one: jax.ShapeDtypeStruct) -> Column:
+        def window(row: jax.Array, steps: jax.Array) -> jax.Array:
+            row_key = PRNG(jax.random.fold_in(key, row))
+            return jax.vmap(lambda step: one_step(row_key, step)[place])(steps)
+
+        windows = compiled(window)
+        return when_needed(
+            count=kind.count,
+            shape=(length, *one.shape),
+            dtype=one.dtype,
+            examples=lambda rows: windows(rows, np.tile(np.arange(length), (len(rows), 1))),
+            windows=windows,
+        )
+
+    shapes = jax.eval_shape(one_step, key, jnp.zeros((), jnp.int32))
+    return tuple(column(place, one) for place, one in enumerate(shapes))
 
 
 @overload
-def load(kind: Dataset, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+def load(kind: Dataset, root: str, global_seed: int) -> tuple[Column, ...]:
     raise TypeError(f"no loader for {type(kind).__name__}")
 
 
 @dispatch
-def load(kind: Dataset, root: str, global_seed: int) -> grain.MapDataset[tuple[np.ndarray, ...]]:
+def load(kind: Dataset, root: str, global_seed: int) -> tuple[Column, ...]:
     raise TypeError(f"no loader for {type(kind).__name__}")

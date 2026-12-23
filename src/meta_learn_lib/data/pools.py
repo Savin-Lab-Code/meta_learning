@@ -2,12 +2,12 @@ import math
 import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import cast, overload
+from typing import overload
 import numpy as np
 from plum import dispatch
 
 from ..utility.util import fold_in
-from .datasets import Dataset, load
+from .datasets import Column, Dataset, in_ram, load, when_needed
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class Examples(Pool):
 
 
 @dataclass(frozen=True)
-class ExamplesOnDisk(Pool):
+class ExamplesWhenNeeded(Pool):
     dataset: Dataset
     names: tuple[str, ...]
 
@@ -52,8 +52,7 @@ class Groups(Pool):
 
 @dataclass(frozen=True)
 class Drawn(Pool):
-    dataset: Dataset
-    names: tuple[str, ...]
+    of: Examples | ExamplesWhenNeeded
     count: int
     whole_numbers: Mapping[str, tuple[int, int]]
     seed: int
@@ -93,13 +92,6 @@ class Part(Pool):
 
 
 @dataclass(frozen=True)
-class Rows:
-    count: int
-    shapes: Mapping[str, tuple[int, ...]]
-    read: Callable[[np.ndarray], dict[str, np.ndarray]]
-
-
-@dataclass(frozen=True)
 class Leaf[T]:
     value: T
 
@@ -111,6 +103,7 @@ class Branch[T]:
 
 
 type Tree[T] = Leaf[T] | Branch[T]
+type Rows = dict[str, Column]
 type Parts = dict[str, Rows]
 
 
@@ -122,87 +115,51 @@ def mapped[T, U](tree: Tree[T], change: Callable[[T], U]) -> Tree[U]:
             return Branch(count=count, member=lambda place: mapped(member(place), change))
 
 
-def seeded[T](tree: Tree[T], seed: int) -> Tree[tuple[int, T]]:
-    match tree:
-        case Leaf(value):
-            return Leaf(value=(seed, value))
-        case Branch(count, member):
-            return Branch(count=count, member=lambda place: seeded(member(place), fold_in(seed, place)))
-
-
-def first_leaf[T](tree: Tree[T]) -> T:
-    match tree:
-        case Leaf(value):
-            return value
-        case Branch(member=member):
-            return first_leaf(member(0))
-
-
-def in_memory(arrays: Mapping[str, np.ndarray]) -> Rows:
-    return Rows(
-        count=len(next(iter(arrays.values()))),
-        shapes={field: array.shape[1:] for field, array in arrays.items()},
-        read=lambda wanted: {field: array[wanted] for field, array in arrays.items()},
-    )
+def count_of(rows: Rows) -> int:
+    return next(iter(rows.values())).count
 
 
 def picked(rows: Rows, numbers: np.ndarray) -> Rows:
-    return replace(rows, count=len(numbers), read=lambda wanted: rows.read(numbers[wanted]))
+    return {field: column.pick(numbers) for field, column in rows.items()}
 
 
-def column(rows: Rows, field: str) -> np.ndarray:
-    pieces = np.array_split(np.arange(rows.count), math.ceil(rows.count / 1_000))
-    return np.concatenate([rows.read(piece)[field] for piece in pieces])
-
-
-def cut_into_parts(rows: Rows, split: Split, seed: int) -> Parts:
-    order = np.random.default_rng(seed).permutation(rows.count)
-    match split.cut:
-        case AnyRows():
-            classes = [order]
-        case EachClass(label):
-            labels = column(rows, label)
-            classes = [order[labels[order] == value] for value in np.unique(labels)]
-    if too_few := [len(found) for found in classes if len(found) < sum(split.parts.values())]:
-        raise ValueError(f"a pool has {too_few} examples to cut, too few for parts of sizes {dict(split.parts)}")
-    pieces = [np.split(found, np.cumsum(list(split.parts.values()))) for found in classes]
-    return {name: picked(rows, np.concatenate(found)) for name, *found in zip(split.parts, *pieces)}
+def every_example(column: Column) -> np.ndarray:
+    pieces = np.array_split(np.arange(column.count), math.ceil(column.count / 10_000))
+    return np.concatenate([column.examples(piece) for piece in pieces])
 
 
 @overload
 def tree_of(pool: Given, root: str, global_seed: int) -> Leaf | Branch:
-    return Leaf(value={"": in_memory(pool.arrays)})
+    return Leaf(value={"": {field: in_ram(array) for field, array in pool.arrays.items()}})
 
 
 @overload
 def tree_of(pool: Examples, root: str, global_seed: int) -> Leaf | Branch:
-    examples = load(pool.dataset, root, global_seed)
-    arrays = cast(tuple[np.ndarray, ...], examples.batch(len(examples))[0])
-    return Leaf(value={"": in_memory(dict(zip(pool.names, arrays)))})
+    columns = load(pool.dataset, root, global_seed)
+    return Leaf(value={"": {name: in_ram(every_example(column)) for name, column in zip(pool.names, columns)}})
 
 
 @overload
-def tree_of(pool: ExamplesOnDisk, root: str, global_seed: int) -> Leaf | Branch:
-    examples = load(pool.dataset, root, global_seed)
-
-    def read(wanted: np.ndarray) -> dict[str, np.ndarray]:
-        fields = zip(*(examples[row] for row in wanted.tolist()))
-        return {name: np.stack(values) for name, values in zip(pool.names, fields)}
-
-    shapes = {name: value.shape for name, value in zip(pool.names, examples[0])}
-    return Leaf(value={"": Rows(count=len(examples), shapes=shapes, read=read)})
+def tree_of(pool: ExamplesWhenNeeded, root: str, global_seed: int) -> Leaf | Branch:
+    return Leaf(value={"": dict(zip(pool.names, load(pool.dataset, root, global_seed)))})
 
 
 @overload
 def tree_of(pool: WithStarts, root: str, global_seed: int) -> Leaf | Branch:
     def with_starts(rows: Rows) -> Rows:
-        steps, *_ = rows.shapes[pool.along]
-        starts = (np.arange(steps) == 0).astype(np.float32)
-        return Rows(
-            count=rows.count,
-            shapes={**rows.shapes, pool.name: starts.shape},
-            read=lambda wanted: {**rows.read(wanted), pool.name: np.tile(starts, (len(wanted), 1))},
+        length, *_ = rows[pool.along].shape
+
+        def starts(rows: np.ndarray, steps: np.ndarray) -> np.ndarray:
+            return (steps == 0).astype(np.float32)
+
+        column = when_needed(
+            count=count_of(rows),
+            shape=(length,),
+            dtype=np.dtype(np.float32),
+            examples=lambda rows: starts(rows, np.tile(np.arange(length), (len(rows), 1))),
+            windows=starts,
         )
+        return {**rows, pool.name: column}
 
     return mapped(
         tree_of(pool.of, root, global_seed),
@@ -221,7 +178,7 @@ def tree_of(pool: Groups, root: str, global_seed: int) -> Leaf | Branch:
     rng = np.random.default_rng(fold_in(global_seed, zlib.crc32(b"each part"), pool.seed))
     match tree_of(pool.of, root, global_seed):
         case Leaf(parts):
-            pieces = {name: np.array_split(rng.permutation(rows.count), pool.count) for name, rows in parts.items()}
+            pieces = {name: np.array_split(rng.permutation(count_of(rows)), pool.count) for name, rows in parts.items()}
             tasks = [
                 Leaf(value={name: picked(rows, pieces[name][task]) for name, rows in parts.items()})
                 for task in range(pool.count)
@@ -241,10 +198,10 @@ def tree_of(pool: Drawn, root: str, global_seed: int) -> Leaf | Branch:
     rng = np.random.default_rng(fold_in(global_seed, zlib.crc32(b"drawn"), pool.seed))
     drawn = {field: rng.integers(low, high + 1, size=pool.count) for field, (low, high) in pool.whole_numbers.items()}
     datasets = [
-        replace(pool.dataset, **{field: int(values[place]) for field, values in drawn.items()})
+        replace(pool.of.dataset, **{field: int(values[place]) for field, values in drawn.items()})
         for place in range(pool.count)
     ]
-    tasks = [tree_of(Examples(dataset=dataset, names=pool.names), root, global_seed) for dataset in datasets]
+    tasks = [tree_of(replace(pool.of, dataset=dataset), root, global_seed) for dataset in datasets]
     return Branch(count=pool.count, member=tasks.__getitem__)
 
 
@@ -255,7 +212,7 @@ def tree_of(pool: Episodes, root: str, global_seed: int) -> Leaf | Branch:
             (rows,) = parts.values()
         case _:
             raise ValueError("episodes are drawn from a pool of examples that is not split")
-    labels = column(rows, pool.label)
+    labels = every_example(rows[pool.label])
     classes = np.unique(labels)
     rows_of = {value: np.flatnonzero(labels == value) for value in classes}
     renumbered = np.repeat(np.arange(pool.ways), pool.shots).astype(labels.dtype)
@@ -265,24 +222,37 @@ def tree_of(pool: Episodes, root: str, global_seed: int) -> Leaf | Branch:
         rng = np.random.default_rng(fold_in(seed, place))
         ways = rng.choice(classes, size=pool.ways, replace=False)
         numbers = np.concatenate([rng.choice(rows_of[value], size=pool.shots, replace=False) for value in ways])
-        chosen = picked(rows, numbers)
-        return Leaf(
-            value={
-                "": replace(chosen, read=lambda wanted: {**chosen.read(wanted), pool.label: renumbered[wanted]}),
-            }
-        )
+        return Leaf(value={"": {**picked(rows, numbers), pool.label: in_ram(renumbered)}})
 
     return Branch(count=pool.count, member=episode)
 
 
 @overload
 def tree_of(pool: Split, root: str, global_seed: int) -> Leaf | Branch:
+    def seeded[T](tree: Tree[T], seed: int) -> Tree[tuple[int, T]]:
+        match tree:
+            case Leaf(value):
+                return Leaf(value=(seed, value))
+            case Branch(count, member):
+                return Branch(count=count, member=lambda place: seeded(member(place), fold_in(seed, place)))
+
+    def cut_into_parts(rows: Rows, seed: int) -> Parts:
+        order = np.random.default_rng(seed).permutation(count_of(rows))
+        match pool.cut:
+            case AnyRows():
+                classes = [order]
+            case EachClass(label):
+                labels = every_example(rows[label])
+                classes = [order[labels[order] == value] for value in np.unique(labels)]
+        if too_few := [len(found) for found in classes if len(found) < sum(pool.parts.values())]:
+            raise ValueError(f"a pool has {too_few} examples to cut, too few for parts of sizes {dict(pool.parts)}")
+        pieces = [np.split(found, np.cumsum(list(pool.parts.values()))) for found in classes]
+        return {name: picked(rows, np.concatenate(found)) for name, *found in zip(pool.parts, *pieces)}
+
     def cut_leaf(seed_and_parts: tuple[int, Parts]) -> Parts:
         seed, parts = seed_and_parts
         return {
-            name + inner: rows
-            for name, uncut in parts.items()
-            for inner, rows in cut_into_parts(uncut, pool, seed).items()
+            name + inner: rows for name, uncut in parts.items() for inner, rows in cut_into_parts(uncut, seed).items()
         }
 
     seed = fold_in(global_seed, zlib.crc32(b"split"), pool.seed)
