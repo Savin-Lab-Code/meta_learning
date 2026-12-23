@@ -59,33 +59,30 @@ class Trial[Y, Z]:
     evaluation: Experiment[Z]
 
 
-def looped[Y](experiment: Experiment[Y]) -> Term[tuple[()], Y]:
-    return experiment.program.scan(to_scan=frozenset(layout(experiment.program)), length=experiment.steps_per_call)
-
-
-def loader_of[Y](experiment: Experiment[Y]) -> grain.IterDataset[Env]:
-    return dataloader(
-        layouts=layout(looped(experiment)),
-        streams=experiment.streams,
-        root=experiment.root,
-        global_seed=experiment.global_seed,
-        loader_seed=experiment.loader_seed,
-        workers=experiment.loader_workers,
-    )
-
-
-def one_call_of[Y](experiment: Experiment[Y]) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
-    machine = build(looped(experiment))
-
-    def one_call(parameters: Env, state: Env, data: Env) -> tuple[Env, Env]:
-        result = machine.step.arrow.run((recordwise().mappend(parameters, data), (state, ())))
-        (next_state, _), _ = result.value
-        return next_state, fold(result.log)
-
-    return one_call
-
-
 def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging) -> Env:
+    def looped[Z](given: Experiment[Z]) -> Term[tuple[()], Z]:
+        return given.program.scan(to_scan=frozenset(layout(given.program)), length=given.steps_per_call)
+
+    def loader_of[Z](given: Experiment[Z]) -> grain.IterDataset[Env]:
+        return dataloader(
+            layouts=layout(looped(given)),
+            streams=given.streams,
+            root=given.root,
+            global_seed=given.global_seed,
+            loader_seed=given.loader_seed,
+            workers=given.loader_workers,
+        )
+
+    def one_call_of[Z](given: Experiment[Z]) -> Callable[[Env, Env, Env], tuple[Env, Env]]:
+        machine = build(looped(given))
+
+        def one_call(parameters: Env, state: Env, data: Env) -> tuple[Env, Env]:
+            result = machine.step.arrow.run((recordwise().mappend(parameters, data), (state, ())))
+            (next_state, _), _ = result.value
+            return next_state, fold(result.log)
+
+        return one_call
+
     def parameter_key(global_seed: int) -> PRNG:
         return PRNG(jax.random.key(fold_in(global_seed, zlib.crc32(b"parameters"), experiment.parameter_seed)))
 
