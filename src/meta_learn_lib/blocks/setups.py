@@ -6,7 +6,7 @@ from ..choices.summaries import Values
 from ..data.streams import DataStream
 from ..environment.learning_rule import LearningRule
 from ..environment.optimizer import Optimizer
-from ..environment.when import Always
+from ..environment.reset_schedule import Always
 from ..language.layout import layout
 from ..language.term import Term
 from ..library.layers import observed
@@ -107,7 +107,7 @@ def baseline(
         .reset(
             to_reset=train_to_reset,
             prng=RESETS,
-            when=Always(),
+            schedule=Always(),
         )
         .rename(
             prefixed(
@@ -153,7 +153,7 @@ def oho(
                 .reset(
                     to_reset=train_to_reset,
                     prng=RESETS,
-                    when=Always(),
+                    schedule=Always(),
                 )
                 .rename(
                     prefixed(
@@ -166,7 +166,7 @@ def oho(
             restarted = learned.reset(
                 to_reset=train_to_reset,
                 prng=RESETS,
-                when=Always(),
+                schedule=Always(),
             ).rename(
                 prefixed(
                     names=train_own,

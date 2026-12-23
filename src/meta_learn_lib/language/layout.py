@@ -7,7 +7,7 @@ from pyrsistent import pmap
 
 from ..environment.layout import Axis, Layout, Mapped, Scanned
 from ..environment.record import swap_name
-from ..environment.when import Always, Flagged
+from ..environment.reset_schedule import Always, Flagged
 from .term import (
     Batch,
     Borrow,
@@ -71,7 +71,7 @@ def layout[X, Y](t: Reparam[X, Y] | Gradient[X, Y]) -> Mapping[str, Layout]:
 
 @overload
 def layout[X, Y](t: Reset[X, Y]) -> Mapping[str, Layout]:
-    match t.when:
+    match t.schedule:
         case Always():
             return layout(t.cell)
         case Flagged(name):

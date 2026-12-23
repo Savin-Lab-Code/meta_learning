@@ -10,4 +10,4 @@ class Flagged:
     name: str
 
 
-type When = Always | Flagged
+type ResetSchedule = Always | Flagged

@@ -10,7 +10,7 @@ from ..environment.learning_rule import LearningRule
 from ..environment.optimizer import Optimizer
 from ..environment.origin import Origin
 from ..environment.reparametrization import Reparametrization
-from ..environment.when import When
+from ..environment.reset_schedule import ResetSchedule
 
 
 class Term[X, Y]:
@@ -26,8 +26,8 @@ class Term[X, Y]:
     def reparam(self, reparametrization: Reparametrization) -> "Term[X, Y]":
         return Reparam(self, reparametrization)
 
-    def reset(self, to_reset: frozenset[str], prng: str, when: When) -> "Term[X, Y]":
-        return Reset(self, to_reset, prng, when)
+    def reset(self, to_reset: frozenset[str], prng: str, schedule: ResetSchedule) -> "Term[X, Y]":
+        return Reset(self, to_reset, prng, schedule)
 
     def scan(self, to_scan: frozenset[str], length: int) -> "Term[X, Y]":
         return Scan(self, to_scan, length)
@@ -94,7 +94,7 @@ class Reset[X, Y](Term[X, Y]):
     cell: Term[X, Y]
     to_reset: frozenset[str]
     prng: str
-    when: When
+    schedule: ResetSchedule
 
 
 @dataclass(frozen=True)

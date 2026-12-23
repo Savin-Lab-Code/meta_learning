@@ -27,7 +27,7 @@ from .data.constants import *
 from .data.datasets import *
 from .data.streams import *
 from .data.pools import *
-from .environment.when import *
+from .environment.reset_schedule import *
 from .library.layers import *
 from .library.learning_rules import *
 from .library.losses import *
@@ -1389,7 +1389,7 @@ delay_add_sequences_training = windowed_loss(
         recurrent=delay_add_tracked.reset(
             to_reset=DELAY_ADD_CARRIED,
             prng=RESETS,
-            when=Flagged(name="starts"),
+            schedule=Flagged(name="starts"),
         ),
         readout=delay_add_readout,
         name="x",
@@ -1410,7 +1410,7 @@ delay_add_sequences_held_out = windowed_loss(
         recurrent=delay_add_cell.reset(
             to_reset=RNN_LAYER_CARRIED,
             prng=RESETS,
-            when=Flagged(name="starts"),
+            schedule=Flagged(name="starts"),
         ),
         readout=delay_add_readout,
         name="x",

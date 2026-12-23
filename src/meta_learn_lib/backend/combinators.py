@@ -14,7 +14,7 @@ from ..category.writer import Writer, pure
 from ..environment.env import HP, Env, Log, Par, St
 from ..environment.optimizer import Optimizer
 from ..environment.record import join, restrict_keys, split, without_keys
-from ..environment.when import Always, Flagged, When
+from ..environment.reset_schedule import Always, Flagged, ResetSchedule
 from ..lib_types import PRNG
 from ..utility.util import filter_scan, zero_cotangent_like
 from .autodiff import R, mealy_autodiff, para_autodiff
@@ -25,7 +25,7 @@ def reset[X, DX, Y, DY](
     start: Callable[[Par, PRNG], St],
     to_reset: frozenset[str],
     prng: str,
-    when: When,
+    schedule: ResetSchedule,
 ) -> Mealy[Log, Par, Par, St, St, X, DX, Y, DY]:
     merge = cell.step.monoid.mappend
     only_reset = restrict_keys(to_reset)
@@ -35,7 +35,7 @@ def reset[X, DX, Y, DY](
         start_key, next_key = jax.random.split(state.prngs[prng])
         started_state = only_reset(start(params, PRNG(start_key)))
         kept_state = without_reset(state)
-        match when:
+        match schedule:
             case Always():
                 chosen_state = started_state
             case Flagged(name):
@@ -51,7 +51,7 @@ def reset[X, DX, Y, DY](
 
     restart = para_autodiff(restart_state, cell.step.monoid)
     reset_then_step = restart.first(Proxy[tuple[X, DX]]()) >> cell.step
-    match when:
+    match schedule:
         case Always():
             forget = R(without_reset)
             return Mealy(reset_then_step.post(forget.first(Proxy[tuple[Y, DY]]())))

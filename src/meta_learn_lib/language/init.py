@@ -8,7 +8,7 @@ from pyrsistent import pmap
 
 from ..environment.env import Env, Par, St
 from ..environment.record import keep_left, relabel, restrict_keys, swap_name, without_keys
-from ..environment.when import Always, Flagged
+from ..environment.reset_schedule import Always, Flagged
 from ..lib_types import PRNG
 from ..utility.util import by_name
 from .term import (
@@ -154,7 +154,7 @@ def start[X, Y](t: Reparam[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
 def start[X, Y](t: Reset[X, Y], p: Env, key: Callable[[str], PRNG]) -> Env:
     inside_state = start(t.cell, p, key)
     reset_key = Env(prngs=pmap({t.prng: key(t.prng)}))
-    match t.when:
+    match t.schedule:
         case Always():
             outside_state = without_keys(t.to_reset)(inside_state)
             return keep_left(outside_state, reset_key)

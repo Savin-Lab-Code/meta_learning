@@ -5,7 +5,7 @@ from ..environment.borrowed import Borrowed
 from ..environment.env import Par
 from ..environment.origin import Origin
 from ..environment.record import restrict_keys
-from ..environment.when import Always
+from ..environment.reset_schedule import Always
 from ..language.term import Term
 from ..lib_types import PRNG
 
