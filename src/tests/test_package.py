@@ -51,3 +51,16 @@ def test_the_page_on_terms_only_names_what_is_there():
     _, after = page.split("## What is there")
     table, _ = after.split("## Where this comes from")
     assert set(re.findall(r"`(\w+)`", table)) <= set(ml.terms.__all__)
+
+
+@pytest.mark.parametrize(
+    ("module", "missing"),
+    [("runner.run", "grain"), ("data.streams", "torch"), ("logs.logs", "h5py"), ("reports.reports", "umap")],
+)
+def test_a_missing_heavy_package_is_named_with_the_way_to_get_it(module: str, missing: str):
+    program = f"import sys; sys.modules[{missing!r}] = None; import meta_learn_lib.{module}"
+    ended = subprocess.run([sys.executable, "-c", program], cwd=Path(__file__).parent.parent, capture_output=True)
+    said = ended.stderr.decode().splitlines()[-1]
+    assert ended.returncode != 0
+    assert f"not installed: {missing}." in said
+    assert 'pip install "meta_learn_lib[runner]"' in said
