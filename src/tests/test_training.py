@@ -1,3 +1,4 @@
+import doctest
 from dataclasses import replace
 import equinox as eqx
 import jax
@@ -8,6 +9,7 @@ from jaxtyping import PyTree
 from meta_learn_lib.choices.products import Relative
 from meta_learn_lib.choices.step_changes import Damped
 from meta_learn_lib.training.learners import Adam, Sgd
+from meta_learn_lib.training import models, trainers
 from meta_learn_lib.training.models import EachAlone, GoesOn, Recurrent, StartsOver, Steps, from_loss
 from meta_learn_lib.training.rules import Backprop, Changed, GradientRule, Measured, Rtrl, Uoro
 from meta_learn_lib.training.trainers import FirstOrder, Range, SecondOrder, learn_the_start, train, tune_while_training
@@ -476,3 +478,10 @@ def test_tracking_the_inner_influence_makes_the_hypergradient_exact_when_memory_
 
     assert jnp.allclose(hypergradient(everything), true, rtol=1e-4)
     assert not jnp.allclose(hypergradient({"params", "memory"}), true, rtol=1e-3)
+
+
+@pytest.mark.parametrize("module", [models, trainers], ids=["models", "trainers"])
+def test_the_examples_in_the_help_texts_run(module):
+    failed, tried = doctest.testmod(module)
+    assert tried > 0
+    assert failed == 0

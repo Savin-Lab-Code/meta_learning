@@ -9,26 +9,73 @@ from ..utility.distributions import SAMPLER
 
 
 @dataclass(frozen=True)
-class Backprop: ...
+class Backprop:
+    """Ordinary backpropagation through the steps that are run together.
+
+    The gradient stops where the steps stop: a model whose memory goes on from batch to batch gets truncated
+    backpropagation through time, cut at the batch edges.
+    """
 
 
 @dataclass(frozen=True)
-class Rtrl: ...
+class Rtrl:
+    """Real-time recurrent learning: carries the exact influence of the learned numbers forward in time.
+
+    The influence is a matrix with one row for each tracked number and one column for each learned number. Nothing has
+    to be stored for later, and nothing is cut off, so it sees through any number of steps. Its cost is the size of
+    that matrix, which makes it the right choice for a few learned numbers, such as a learning rate, and the wrong one
+    for learning a whole set of weights.
+    """
 
 
 @dataclass(frozen=True)
 class Uoro:
+    """Unbiased online recurrent optimization: a noisy stand-in for ``Rtrl`` with a tiny memory.
+
+    Two vectors replace the influence matrix. A single gradient is noisy, but the average over the noise is the exact
+    ``Rtrl`` gradient.
+
+    Attributes:
+        distribution: Draws the noise, as ``distribution(key, shape)``. Its entries must be independent with mean zero
+            and variance one, or the gradient is biased. ``rademacher`` and ``uniform_unit`` from
+            ``meta_learn_lib.utility.distributions`` qualify.
+
+    References:
+        Tallec and Ollivier, `Unbiased Online Recurrent Optimization <https://arxiv.org/abs/1702.05043>`_, 2017.
+    """
+
     distribution: SAMPLER
 
 
 @dataclass(frozen=True)
 class Changed:
+    """A forward rule whose influence is damped, averaged or held back.
+
+    The changes are applied in the order given, and the order matters.
+
+    Attributes:
+        of: The rule to change.
+        changes: For example ``(Damped(mu=1e-4), Mixed(beta=0.1))``, from ``meta_learn_lib.choices.step_changes``.
+    """
+
     of: "ForwardRule"
     changes: tuple[StepChange, ...]
 
 
 @dataclass(frozen=True)
 class Measured:
+    """A forward rule that measures how the influence moves with finite differences.
+
+    Instead of second derivatives, the training step is run twice for every learned number, a little ahead and a
+    little behind.
+
+    Attributes:
+        of: The rule to measure for.
+        epsilon: How far ahead and behind to step. A common choice is ``1e-3``.
+        step: ``Relative()`` scales ``epsilon`` to the size of the numbers involved, ``Absolute()`` uses it as it is.
+            Both live in ``meta_learn_lib.choices.products``.
+    """
+
     of: "ForwardRule"
     epsilon: float
     step: ProbeStep

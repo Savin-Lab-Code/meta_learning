@@ -11,6 +11,19 @@ LEARNER_NUMBERS = frozenset({"learning_rate", "weight_decay", "momentum"})
 
 @dataclass(frozen=True)
 class Sgd:
+    """Stochastic gradient descent with weight decay and heavy-ball momentum.
+
+    One step is ``v = momentum * v + gradient + weight_decay * params`` followed by
+    ``params = params - learning_rate * v``.
+
+    Used as the ``inner`` learner, each of the three numbers can be learned while training: name it in ``learned``.
+
+    Attributes:
+        learning_rate: Size of a step.
+        weight_decay: Pull of the parameters towards zero. ``0.0`` turns it off.
+        momentum: How much of the last step is kept. ``0.0`` turns it off.
+    """
+
     learning_rate: float
     weight_decay: float
     momentum: float
@@ -18,6 +31,17 @@ class Sgd:
 
 @dataclass(frozen=True)
 class SgdNormalized:
+    """Stochastic gradient descent on the gradient divided by its norm.
+
+    The gradient of all parameters together is scaled to length one before weight decay and momentum are applied, so
+    the learning rate alone sets how far a step goes.
+
+    Attributes:
+        learning_rate: Size of a step.
+        weight_decay: Pull of the parameters towards zero. ``0.0`` turns it off.
+        momentum: How much of the last step is kept. ``0.0`` turns it off.
+    """
+
     learning_rate: float
     weight_decay: float
     momentum: float
@@ -25,6 +49,21 @@ class SgdNormalized:
 
 @dataclass(frozen=True)
 class Adam:
+    """Adam with decoupled weight decay (AdamW).
+
+    When you differentiate through Adam, as an ``inner`` learner does, choose ``epsilon_root`` above zero. With
+    ``epsilon_root=0.0`` the derivative of the square root is infinite wherever a gradient is exactly zero, and the
+    hypergradient becomes NaN.
+
+    Attributes:
+        learning_rate: Size of a step.
+        weight_decay: Pull of the parameters towards zero, applied outside the moments. ``0.0`` turns it off.
+        momentum: Decay of the running mean of the gradient, often written ``b1``. A common choice is ``0.9``.
+        second_momentum: Decay of the running mean of the squared gradient, ``b2``. A common choice is ``0.999``.
+        epsilon: Added to the denominator, outside the square root. A common choice is ``1e-8``.
+        epsilon_root: Added inside the square root. ``0.0`` is fine when nothing differentiates through the optimizer.
+    """
+
     learning_rate: float
     weight_decay: float
     momentum: float
@@ -35,6 +74,19 @@ class Adam:
 
 @dataclass(frozen=True)
 class ExponentiatedGradient:
+    """Multiplicative updates: every number is multiplied by the exponential of its step.
+
+    A number never changes sign and never leaves zero. That makes it a natural ``outer`` learner for positive
+    hyperparameters such as a learning rate, which it moves by a factor rather than by an amount.
+
+    Attributes:
+        learning_rate: Size of a step in log space.
+        weight_decay: Constant added to the gradient of every number. ``0.0`` turns it off.
+        momentum: Decay of the running mean of the gradient. ``0.0`` turns it off.
+        momentum_kind: How the gradients are averaged, ``HeavyBall()`` or ``AdamMoments(...)`` from
+            ``meta_learn_lib.choices.momenta``.
+    """
+
     learning_rate: float
     weight_decay: float
     momentum: float
