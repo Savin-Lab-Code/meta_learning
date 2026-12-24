@@ -80,7 +80,7 @@ def random_batches(name: str, leading: tuple[int, ...], number: int) -> Env:
     return Env(data=pmap({f"{name}x": DATA(x), f"{name}y": DATA(y)}))
 
 
-def started[Y](program: Term[tuple[()], Y]) -> tuple[Env, Env]:
+def started[X, Y](program: Term[X, Y]) -> tuple[Env, Env]:
     return init_and_start(program, PRNG(jax.random.key(0)))
 
 
