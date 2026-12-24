@@ -148,14 +148,16 @@ def run[Y](experiment: Experiment[Y], checkpoints: Checkpoints, logging: Logging
             return logs
 
         same_draws = draws(experiment.global_seed)
+        example_parameters, example_state, example_data = inputs(same_draws, begin.state)
         compiled_sampler: Callable[[Env, Env, Env], Env] = (
-            eqx.filter_jit(only_logs, donate="none").lower(*inputs(same_draws, begin.state)).compile()
+            eqx.filter_jit(only_logs, donate="none").lower(example_parameters, example_state, example_data).compile()
         )
 
         def sample(reached: Checkpoint) -> None:
             new_seed = fold_in(experiment.global_seed, zlib.crc32(b"sample"), reached.calls_done)
             drawn = draws(new_seed) if sampler.new_draws_each_time else same_draws
-            logs = compiled_sampler(*inputs(drawn, reached.state))
+            sample_parameters, sample_state, sample_data = inputs(drawn, reached.state)
+            logs = compiled_sampler(sample_parameters, sample_state, sample_data)
             report(sampler.reporter, logs, reached.calls_done * experiment.steps_per_call, logging)
 
         return sample
