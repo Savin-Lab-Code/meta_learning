@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 import equinox as eqx
 import jax
 import jax.numpy as jnp
@@ -8,16 +9,28 @@ from pyrsistent import pmap
 from meta_learn_lib.choices.activations import Tanh
 from meta_learn_lib.choices.initializers import Constant, Zeros
 from meta_learn_lib.choices.norms import NoNorm
+from meta_learn_lib.choices.products import Relative
 from meta_learn_lib.choices.starters import Fresh, Stored
+from meta_learn_lib.choices.step_changes import Damped, HeldUntil, Mixed
 from meta_learn_lib.environment.env import Env
+from meta_learn_lib.environment.learning_rule import LearningRule
 from meta_learn_lib.environment.record import recordwise, restrict_keys
 from meta_learn_lib.environment.shared_gradient import SharedGradient, SummedAfter, SummedInside
+from meta_learn_lib.language.build import build
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA, PRNG
-from meta_learn_lib.library.layers import rnn, source
-from meta_learn_lib.library.learning_rules import rflo, rtrl, truncated, uoro
+from meta_learn_lib.library.layers import rnn, source, tick
+from meta_learn_lib.library.learning_rules import (
+    changed,
+    finite_difference,
+    rflo,
+    rtrl,
+    smoothed,
+    truncated,
+    uoro,
+)
 from meta_learn_lib.library.optimizers import sgd
-from meta_learn_lib.library.wiring import total
+from meta_learn_lib.library.wiring import seed, total
 from meta_learn_lib.utility.distributions import SAMPLER, rademacher, uniform_unit
 from meta_learn_lib.utility.util import to_vector
 
@@ -63,7 +76,7 @@ def summed_over_batch(
     example: Term[tuple[()], jax.Array],
     shared_gradient: SharedGradient,
 ) -> Term[tuple[()], jax.Array]:
-    mapped = frozenset({"x", "h", "influence", "aux", "noise"})
+    mapped = frozenset({"x", "h", "influence", "aux", "noise", "tick", "memory"})
     return example.batch(to_map=mapped, size=BATCH, shared_gradient=shared_gradient) >> total()
 
 
@@ -140,6 +153,101 @@ def test_one_influence_per_example_equals_one_over_the_whole_batch(shared_gradie
         _, gradient = value_and_gradient(program, parameters, state, Env(data=pmap({"x": DATA(inputs)})))
         assert state.influences["influence"].shape == (*rows, vector(parameters).size)
         assert jnp.allclose(vector(gradient), gradient_by_hand(parameters, 1, kept, kept), rtol=0, atol=1e-12)
+
+
+def gradient_through_changed_influence(
+    parameters: Env,
+    next_influence: Callable[[jax.Array, jax.Array, list[jax.Array]], jax.Array],
+) -> jax.Array:
+    weights = to_vector(restrict_keys(CELL_WEIGHTS)(parameters))
+
+    def step(h: jax.Array, theta: jax.Array, x: jax.Array) -> jax.Array:
+        record = weights.to_param(theta)
+        W, U, b = record.linears["W"].weight, record.linears["U"].weight, record.biases["b"]
+        return (1 - LEAK) * h + LEAK * jnp.tanh(W @ h + U @ x + b)
+
+    def one_example(xs: jax.Array) -> jax.Array:
+        h, gradient = jnp.zeros(HIDDEN), jnp.zeros(weights.vector.size)
+        influence = jnp.zeros((HIDDEN, weights.vector.size))
+        directs: list[jax.Array] = []
+        for x in xs:
+            from_state, direct = jax.jacfwd(step, argnums=(0, 1))(h, weights.vector, x)
+            directs.append(direct)
+            gradient += jnp.sum(from_state @ influence + direct, axis=0)
+            influence = next_influence(influence, from_state, directs)
+            h = step(h, weights.vector, x)
+        return gradient
+
+    return jnp.sum(jnp.stack([one_example(xs) for xs in INPUT]), axis=0)
+
+
+plain_rtrl = rtrl(targets=CELL_WEIGHTS, states=STATE, influence="influence")
+CHANGED_RULES = {
+    "damped": changed(rule=plain_rtrl, changes=(Damped(mu=0.05),)),
+    "mixed": changed(rule=plain_rtrl, changes=(Mixed(beta=0.3),)),
+    "damped, then mixed": changed(rule=plain_rtrl, changes=(Damped(mu=0.05), Mixed(beta=0.3))),
+    "held until step 3": changed(rule=plain_rtrl, changes=(HeldUntil(step=3, tick="tick"),)),
+    "smoothed": smoothed(rule=plain_rtrl, decay=0.7, memory="memory"),
+}
+
+
+def influence_by_hand(name: str, M: jax.Array, J: jax.Array, directs: list[jax.Array]) -> jax.Array:
+    exact = J @ M + directs[-1]
+    match name:
+        case "damped":
+            return exact - 0.05 * M
+        case "mixed":
+            return 0.3 * exact + 0.7 * M
+        case "damped, then mixed":
+            return 0.3 * (exact - 0.05 * M) + 0.7 * M
+        case "held until step 3":
+            return exact if len(directs) > 3 else M
+        case "smoothed":
+            return J @ M + sum(0.3 * 0.7**age * direct for age, direct in enumerate(reversed(directs)))
+        case _:
+            return exact
+
+
+@pytest.mark.parametrize("name", CHANGED_RULES)
+def test_a_changed_rule_carries_the_influence_its_formula_says(name: str):
+    def found(rule: LearningRule[tuple[()], jax.Array]) -> tuple[Env, jax.Array]:
+        cell = (leaky_cell >> tick(name="tick")).gradient(rule)
+        program = summed_over_batch(scanned(cell, STEPS), SummedInside())
+        parameters, state = started(program)
+        _, gradient = value_and_gradient(program, parameters, state, Env(data=pmap({"x": DATA(INPUT)})))
+        return parameters, vector(gradient)
+
+    parameters, exact_product = found(CHANGED_RULES[name])
+    _, measured_product = found(finite_difference(rule=CHANGED_RULES[name], epsilon=1e-4, step=Relative()))
+    true = gradient_through_changed_influence(parameters, partial(influence_by_hand, name))
+    unchanged = gradient_through_changed_influence(parameters, partial(influence_by_hand, "unchanged"))
+    assert jnp.allclose(exact_product, true, rtol=0, atol=1e-12)
+    assert jnp.allclose(measured_product, true, rtol=0, atol=1e-6)
+    assert jnp.allclose(unchanged, gradient_by_hand(parameters, 1, kept, kept), rtol=0, atol=1e-12)
+    assert jnp.max(jnp.abs(true - unchanged)) > 1e-2
+
+
+def test_training_at_every_time_step_with_a_tiny_learning_rate_sums_to_the_whole_gradient():
+    def moved_per_learning_rate(rule: LearningRule[tuple[()], jax.Array]) -> tuple[Env, jax.Array]:
+        learner = sgd(
+            trained=(CELL_WEIGHTS, Fresh()),
+            learning_rate=("lr", Constant(1e-7)),
+            weight_decay=("wd", Constant(0.0)),
+            momentum=("mom", Constant(0.0)),
+            optstate="opt",
+        )
+        one_time_step = summed_over_batch(leaky_cell.gradient(rule), SummedInside()) >> seed()
+        program = one_time_step.learn(learner).scan(to_scan=frozenset({"x"}), length=STEPS)
+        parameters, state = started(program)
+        everything = recordwise().mappend(parameters, Env(data=pmap({"x": DATA(INPUT.swapaxes(0, 1))})))
+        (after, _), _ = eqx.filter_jit(build(program).step.arrow.run)((everything, (state, ()))).value
+        return state, (vector(state) - vector(after)) / 1e-7
+
+    start, moved = moved_per_learning_rate(plain_rtrl)
+    _, moved_without_influence = moved_per_learning_rate(truncated(states=STATE))
+    whole = gradient_by_hand(start, 1, kept, kept)
+    assert jnp.allclose(moved, whole, rtol=1e-4, atol=1e-6)
+    assert not jnp.allclose(moved_without_influence, whole, rtol=1e-2)
 
 
 def average_and_error(draws: jax.Array) -> tuple[jax.Array, jax.Array]:

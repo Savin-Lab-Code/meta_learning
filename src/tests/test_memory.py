@@ -11,6 +11,7 @@ from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.record import recordwise, restrict_keys
 from meta_learn_lib.environment.shared_gradient import SharedGradient, SummedAfter, SummedInside
 from meta_learn_lib.language.build import build
+from meta_learn_lib.language.layout import layout
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA
 from meta_learn_lib.library.layers import conv2d, source
@@ -30,7 +31,7 @@ from .small_programs import (
     value_and_gradient,
 )
 
-type Run = Callable[[Term[tuple[()], jax.Array], Env, Env, Env], tuple[jax.Array, Env]]
+type Run[Y] = Callable[[Term[tuple[()], Y], Env, Env, Env], tuple[Y, Env]]
 
 FEW, MANY = 8, 64
 CHANNELS = 32
@@ -59,23 +60,23 @@ CARRIED_BY_STEP = {
 }
 
 
-def value_and_last_state(
-    program: Term[tuple[()], jax.Array],
+def value_and_last_state[Y](
+    program: Term[tuple[()], Y],
     parameters: Env,
     state: Env,
     data: Env,
-) -> tuple[jax.Array, Env]:
+) -> tuple[Y, Env]:
     everything = recordwise().mappend(parameters, data)
     (after, value), _ = build(program).step.arrow.run((everything, (state, ()))).value
     return value, after
 
 
-def work_bytes(run: Run, program: Term[tuple[()], jax.Array], parameters: Env, state: Env, data: Env) -> int:
+def work_bytes[Y](run: Run[Y], program: Term[tuple[()], Y], parameters: Env, state: Env, data: Env) -> int:
     compiled = eqx.filter_jit(run, donate="none").lower(program, parameters, state, data).compile()
     return compiled.compiled.memory_analysis().temp_size_in_bytes
 
 
-def bytes_per_training_step(run: Run, outer: str) -> tuple[float, int]:
+def bytes_per_training_step(run: Run[jax.Array], outer: str) -> tuple[float, int]:
     def bytes_for(steps: int) -> tuple[int, int]:
         program = train_then_validate(step=STEP[outer], steps=steps, validation=loss)
         parameters, state = started(program)
@@ -102,6 +103,32 @@ def test_running_forward_only_does_not_keep_every_step(outer: str):
 def test_running_backward_does_keep_every_step(outer: str):
     growth, carried = bytes_per_training_step(value_and_gradient, outer)
     assert growth >= carried
+
+
+def test_a_scanned_oho_does_not_keep_the_influence_of_every_meta_step():
+    meta_learner = sgd(
+        trained=(frozenset({"lr", "wd"}), Fresh()),
+        learning_rate=("meta_lr", Constant(0.01)),
+        weight_decay=("meta_wd", Constant(0.0)),
+        momentum=("meta_mom", Constant(0.0)),
+        optstate="meta_opt",
+    )
+    meta_step = one_training_step(train_then_validate(step=STEP["rtrl"], steps=1, validation=loss), meta_learner)
+
+    def bytes_for(meta_steps: int) -> tuple[int, int]:
+        program = meta_step.scan(to_scan=frozenset(layout(meta_step)), length=meta_steps)
+        parameters, state = started(program)
+        data = recordwise().mappend(
+            random_batches(name="train_", leading=(meta_steps, 1), number=1),
+            random_batches(name="val_", leading=(meta_steps,), number=2),
+        )
+        influence = state.influences["influence_of_hyperparameters"]
+        return work_bytes(value_and_last_state, program, parameters, state, data), influence.nbytes
+
+    few, influence = bytes_for(FEW)
+    many, _ = bytes_for(MANY)
+    assert few > 0
+    assert (many - few) / (MANY - FEW) < influence
 
 
 def bytes_per_example(shared_gradient: SharedGradient) -> tuple[float, int]:
