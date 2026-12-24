@@ -53,7 +53,7 @@ OWN_KNOBS = {
         time="03:00:00",
         cpu=4,
         gpu=1,
-        log_dir="/scratch/wlp9800/logs",
+        log_dir="${oc.env:SCRATCH}/logs",
         skip_python_env_install=True,
         comment="preemption=yes;requeue=true",
     ),
@@ -124,7 +124,7 @@ def main(typed: DictConfig) -> None:
         reuse_last_task_id=False,
         continue_last_task=0,
     )
-    task.connect(OmegaConf.to_container(config.slurm), name="slurm")
+    task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
     if saved is not None:
         record_saved_config(
             task=task,

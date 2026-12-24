@@ -170,10 +170,11 @@ Both functions above are made from smaller parts, which you can put together you
 
 ## Experiments and tests
 
-Clone the repository, then:
+Clone the repository, then set `SCRATCH` to a folder with room for data, logs and checkpoints:
 
 ```
 pip install -e ".[runner,test]"
+export SCRATCH=/path/to/folder
 python examples/experiments/main_local.py trial=RNN32_BASELINE_TRIAL args.cache_dir=$HOME/jax_cache
 cd src && python -m pytest tests
 ```

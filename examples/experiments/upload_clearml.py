@@ -67,8 +67,8 @@ store.store(
             draft=False,
         ),
         "upload": Upload(
-            log_dir="/scratch/wlp9800/offline_logs",
-            marker_dir="/vast/wlp9800/upload_markers",
+            log_dir="${oc.env:SCRATCH}/offline_logs",
+            marker_dir="${oc.env:SCRATCH}/upload_markers",
             events_per_request=60_000,
             workers=5,
         ),
@@ -77,7 +77,7 @@ store.store(
             time="06:00:00",
             cpu=4,
             gpu=0,
-            log_dir="/vast/wlp9800/logs",
+            log_dir="${oc.env:SCRATCH}/logs",
             skip_python_env_install=True,
             comment="",
         ),
@@ -152,7 +152,7 @@ def main(config: DictConfig) -> None:
             auto_connect_frameworks=ONLY_HYDRA_READER,
             reuse_last_task_id=False,
         )
-        task.connect(OmegaConf.to_container(config.slurm), name="slurm")
+        task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)
 

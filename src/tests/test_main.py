@@ -14,6 +14,7 @@ def started_run(folder: Path) -> subprocess.Popen[bytes]:
             "args.deterministic=true",
             f"args.cache_dir={folder}/cache",
             "args.run_id=run",
+            f"DATA_ROOT={folder}",
             f"LOG_ROOT={folder}",
             f"CHECKPOINT_ROOT={folder}",
             "DELAY_ADD_ONLINE.calls=2",
