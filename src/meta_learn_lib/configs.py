@@ -4,6 +4,7 @@ from dataclasses import replace
 from .blocks.classifiers import *
 from .blocks.data import *
 from .blocks.delay_add import *
+from .blocks.evaluations import *
 from .blocks.feedforward import *
 from .blocks.inner_steps import *
 from .blocks.inputs import *

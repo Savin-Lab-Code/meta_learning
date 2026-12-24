@@ -1,9 +1,7 @@
-from dataclasses import replace
 import jax
 
 from ..choices.starters import Fresh, Start
 from ..choices.summaries import Values
-from ..data.streams import DataStream
 from ..environment.learning_rule import LearningRule
 from ..environment.optimizer import Optimizer
 from ..environment.reset_schedule import Always
@@ -14,10 +12,9 @@ from ..library.layers import observed
 from ..library.losses import log_labeled_mean, masked_mean
 from ..library.validation import validation
 from ..library.wiring import drop, log, seed
-from ..runner.run import Experiment
 from ..utility.util import prefixed
 from .inner_steps import InnerSteps, Once, Repeated
-from .names import LOSS, RESETS, TEST_LOSS, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
+from .names import LOSS, RESETS, TEST_PREFIX, TRAIN_PREFIX, VALIDATION_PREFIX
 
 
 def batched_loss[X, Y](
@@ -212,23 +209,6 @@ def oho(
 
 def windowed_loss[X](losses: Term[X, tuple[jax.Array, jax.Array]]) -> Term[X, jax.Array]:
     return losses >> log_labeled_mean(LOSS) >> masked_mean()
-
-
-def evaluated_once[Y, Z](
-    training: Experiment[Y],
-    program: Term[tuple[()], Z],
-    stream: DataStream,
-) -> Experiment[Z]:
-    return replace(
-        training,
-        program=program,
-        streams=(stream,),
-        steps_per_call=1,
-        calls=1,
-        must_stay_finite=frozenset({TEST_LOSS}),
-        checkpoint_every=0,
-        samplers=(),
-    )
 
 
 def whole_pool_test[X, Y](
