@@ -12,6 +12,7 @@ from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.optimizer import Optimizer
 from meta_learn_lib.environment.record import recordwise
 from meta_learn_lib.environment.reset_schedule import Always
+from meta_learn_lib.environment.shared_gradient import SharedGradient
 from meta_learn_lib.language.build import build
 from meta_learn_lib.language.init import init_and_start
 from meta_learn_lib.language.layout import layout
@@ -31,14 +32,17 @@ PER_EXAMPLE = CARRIED | {"x", "y"}
 rnn_cell = source("x", (INPUTS,)) >> rnn_layer(n_in=INPUTS, hidden=HIDDEN)
 
 
-def batched_rnn_loss(cell: Term[tuple[()], jax.Array]) -> Term[tuple[()], jax.Array]:
+def batched_rnn_loss(
+    cell: Term[tuple[()], jax.Array],
+    shared_gradient: SharedGradient,
+) -> Term[tuple[()], jax.Array]:
     return (
         classifier(
             features=cell.scan(to_scan=frozenset({"x"}), length=TIME) >> last(),
             readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
             target="y",
             label_mask=-1.0,
-        ).batch(to_map=PER_EXAMPLE, size=BATCH)
+        ).batch(to_map=PER_EXAMPLE, size=BATCH, shared_gradient=shared_gradient)
         >> masked_mean()
     )
 

@@ -28,6 +28,7 @@ from .data.datasets import *
 from .data.streams import *
 from .data.pools import *
 from .environment.reset_schedule import *
+from .environment.shared_gradient import *
 from .library.layers import *
 from .library.learning_rules import *
 from .library.losses import *
@@ -84,6 +85,7 @@ rnn32_training = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_TRAIN_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 ).reparam(
     gradient_clip(
@@ -96,6 +98,7 @@ rnn32_validation = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 ).reparam(
     gradient_clip(
@@ -108,6 +111,7 @@ rnn32_test = batched_loss(
     example=rnn32_example,
     mapped=RNN32_MAPPED,
     size=RNN32_TEST_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 rnn32_inner = sgd(
@@ -297,18 +301,21 @@ vae_training = batched_loss(
     example=vae_example,
     mapped=VAE_MAPPED,
     size=VAE_TRAIN_BATCH,
+    shared_gradient=SummedInside(),
     reduce=vae_elbo,
 )
 vae_validation = batched_loss(
     example=vae_example,
     mapped=VAE_MAPPED,
     size=VAE_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
     reduce=vae_elbo,
 )
 vae_test = batched_loss(
     example=vae_example,
     mapped=VAE_MAPPED,
     size=VAE_TEST_BATCH,
+    shared_gradient=SummedInside(),
     reduce=vae_elbo,
 )
 vae_learner = sgd(
@@ -504,6 +511,7 @@ oho_vae = oho(
         example=vae_example,
         mapped=VAE_MAPPED,
         size=VAE_TRAIN_BATCH,
+        shared_gradient=SummedInside(),
         reduce=vae_oho_elbo,
     ),
     validation=vae_validation,
@@ -775,6 +783,7 @@ oho_sos = oho(
         example=vae_example,
         mapped=VAE_MAPPED,
         size=VAE_TRAIN_BATCH,
+        shared_gradient=SummedInside(),
         reduce=sos_oho_elbo,
     ).reparam(
         gradient_clip(
@@ -787,6 +796,7 @@ oho_sos = oho(
         example=vae_example,
         mapped=VAE_MAPPED,
         size=VAE_VALIDATION_BATCH,
+        shared_gradient=SummedInside(),
         reduce=sos_oho_validation_elbo,
     ),
     test=vae_test,
@@ -906,6 +916,7 @@ sos_beta_oho_lowcap_dec = oho(
         example=lowcap_example,
         mapped=VAE_MAPPED,
         size=VAE_TRAIN_BATCH,
+        shared_gradient=SummedInside(),
         reduce=lowcap_elbo,
     ).reparam(
         gradient_clip(
@@ -918,12 +929,14 @@ sos_beta_oho_lowcap_dec = oho(
         example=lowcap_example,
         mapped=VAE_MAPPED,
         size=VAE_VALIDATION_BATCH,
+        shared_gradient=SummedInside(),
         reduce=lowcap_held_out_elbo,
     ),
     test=batched_loss(
         example=lowcap_example,
         mapped=VAE_MAPPED,
         size=VAE_TEST_BATCH,
+        shared_gradient=SummedInside(),
         reduce=lowcap_held_out_elbo,
     ),
     weights=LOWCAP_WEIGHTS,
@@ -1117,18 +1130,21 @@ memscan_training = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_TRAIN_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 memscan_validation = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 memscan_test = batched_loss(
     example=memscan_example,
     mapped=MEMSCAN_MAPPED,
     size=MEMSCAN_TEST_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 memscan_learner = adam(
@@ -1403,6 +1419,7 @@ delay_add_sequences_training = windowed_loss(
     .batch(
         to_map=DELAY_ADD_CARRIED | {"x", "y", "starts"},
         size=DELAY_ADD_BATCH,
+        shared_gradient=SummedInside(),
     ),
 )
 delay_add_sequences_held_out = windowed_loss(
@@ -1424,6 +1441,7 @@ delay_add_sequences_held_out = windowed_loss(
     .batch(
         to_map=RNN_LAYER_CARRIED | {"x", "y", "starts"},
         size=DELAY_ADD_BATCH,
+        shared_gradient=SummedInside(),
     ),
 )
 delay_add_sequences = baseline(
@@ -1569,18 +1587,21 @@ mlp_training = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_TRAIN_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 mlp_validation = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_VALIDATION_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 mlp_test = batched_loss(
     example=mlp_example,
     mapped=MLP_MAPPED,
     size=MLP_TEST_BATCH,
+    shared_gradient=SummedInside(),
     reduce=masked_mean(),
 )
 mlp_learner = adam(

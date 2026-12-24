@@ -15,6 +15,7 @@ from ..environment.env import HP, Env, Log, Par, St
 from ..environment.optimizer import Optimizer
 from ..environment.record import join, restrict_keys, split, without_keys
 from ..environment.reset_schedule import Always, Flagged, ResetSchedule
+from ..environment.shared_gradient import SharedGradient, SummedAfter, SummedInside
 from ..lib_types import PRNG
 from ..utility.util import filter_scan, zero_cotangent_like
 from .autodiff import R, mealy_autodiff, para_autodiff
@@ -178,6 +179,7 @@ def batch[X, DX, Y, DY](
     cell: Mealy[Log, Par, Par, St, St, X, DX, Y, DY],
     to_map: frozenset[str],
     size: int,
+    shared_gradient: SharedGradient,
 ) -> Mealy[Log, Par, Par, St, St, X, DX, Y, DY]:
     merge = cell.step.monoid.mappend
     only_mapped = restrict_keys(to_map)
@@ -233,18 +235,76 @@ def batch[X, DX, Y, DY](
                 eqx.filter(grad_next_shared_state, eqx.is_inexact_array),
             )
             grad_next_state_per_member = merge(grad_next_mapped_state, grad_next_shared_state_per_member)
-            bw = eqx.filter_vmap(reverse, axis_size=size)(
-                mapped_params,
-                mapped_state,
-                xs,
-                grad_next_state_per_member,
-                grad_ys,
-            )
-            grad_params_per_member, (grad_state_per_member, grad_xs) = bw.value
-            grad_shared_params = jax.tree.map(lambda a: a.sum(0), without_mapped(grad_params_per_member))
-            grad_mapped_params = only_mapped(grad_params_per_member)
-            grad_shared_state = jax.tree.map(lambda a: a.sum(0), without_mapped(grad_state_per_member))
-            grad_mapped_state = only_mapped(grad_state_per_member)
+            match shared_gradient:
+                case SummedAfter():
+                    bw = eqx.filter_vmap(reverse, axis_size=size)(
+                        mapped_params,
+                        mapped_state,
+                        xs,
+                        grad_next_state_per_member,
+                        grad_ys,
+                    )
+                    grad_params_per_member, (grad_state_per_member, grad_xs) = bw.value
+                    grad_shared_params = jax.tree.map(lambda a: a.sum(0), without_mapped(grad_params_per_member))
+                    grad_mapped_params = only_mapped(grad_params_per_member)
+                    grad_shared_state = jax.tree.map(lambda a: a.sum(0), without_mapped(grad_state_per_member))
+                    grad_mapped_state = only_mapped(grad_state_per_member)
+                case SummedInside():
+
+                    def reverse_mapped(
+                        member_params: Env,
+                        member_state: Env,
+                        x: X,
+                        credit_state: Env,
+                        credit_y: DY,
+                    ) -> Writer[Env, tuple[Env, tuple[Env, DX]]]:
+                        pulled = reverse(member_params, member_state, x, credit_state, credit_y)
+                        pulled_params, (pulled_state, pulled_x) = pulled.value
+                        return Writer((only_mapped(pulled_params), (only_mapped(pulled_state), pulled_x)), pulled.log)
+
+                    bw = eqx.filter_vmap(reverse_mapped, axis_size=size)(
+                        mapped_params,
+                        mapped_state,
+                        xs,
+                        grad_next_state_per_member,
+                        grad_ys,
+                    )
+                    grad_mapped_params, (grad_mapped_state, grad_xs) = bw.value
+
+                    def push_member(
+                        member_params: Env,
+                        member_state: Env,
+                        x: X,
+                        like_state: Env,
+                        like_y: DY,
+                        delta_shared: tuple[Env, Env],
+                    ) -> tuple[Env, DY]:
+                        def pull_shared(credit: tuple[Env, DY]) -> tuple[Env, Env]:
+                            credit_state, credit_y = credit
+                            pulled = reverse(member_params, member_state, x, credit_state, credit_y)
+                            pulled_params, (pulled_state, _) = pulled.value
+                            return without_mapped(pulled_params), without_mapped(pulled_state)
+
+                        (delta_member,) = jax.linear_transpose(pull_shared, (like_state, like_y))(delta_shared)
+                        return delta_member
+
+                    def push_shared(delta_shared: tuple[Env, Env]) -> tuple[Env, DY]:
+                        per_member = eqx.if_array(0)
+                        return eqx.filter_vmap(
+                            push_member,
+                            in_axes=(per_member, per_member, per_member, per_member, per_member, None),
+                            axis_size=size,
+                        )(
+                            mapped_params,
+                            mapped_state,
+                            xs,
+                            grad_next_state_per_member,
+                            grad_ys,
+                            delta_shared,
+                        )
+
+                    pull_all = jax.linear_transpose(push_shared, zero_cotangent_like((shared_params, shared_state)))
+                    ((grad_shared_params, grad_shared_state),) = pull_all((grad_next_state_per_member, grad_ys))
             grad_params = merge(grad_shared_params, grad_mapped_params)
             grad_state = merge(grad_shared_state, grad_mapped_state)
             return Writer((grad_params, (grad_state, grad_xs)), bw.log)

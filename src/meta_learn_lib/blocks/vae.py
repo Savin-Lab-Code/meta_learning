@@ -14,6 +14,7 @@ from ..choices.starters import Fresh
 from ..data.datasets import Grid, Pixels, PriorDraws, Quantile
 from ..data.streams import DataStream, FromRun
 from ..data.pools import AnyRows, Examples, Part, Pool, Split
+from ..environment.shared_gradient import SummedInside
 from ..language.term import Term
 from ..library.layers import bias, conv2d, conv_transpose2d, gaussian_sample, linear, norm, source, weighted
 from ..library.losses import kl_gaussian, masked_mean, squared_error
@@ -210,6 +211,7 @@ def vae_prior_sampler(
                 ).batch(
                     to_map=frozenset({"z"}),
                     size=samples,
+                    shared_gradient=SummedInside(),
                 )
                 >> log("prediction")
                 >> drop()
@@ -263,6 +265,7 @@ def vae_latent_sampler(
                 vae_labelled_code(vae=vae, label_shape=label_shape).batch(
                     to_map=frozenset({"image", "label"}),
                     size=samples,
+                    shared_gradient=SummedInside(),
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()
@@ -318,6 +321,7 @@ def vae_grid_sampler(
                 ).batch(
                     to_map=frozenset({"z"}),
                     size=per_axis**vae.latent,
+                    shared_gradient=SummedInside(),
                 )
                 >> (log("prediction") @ log("point"))
                 >> drop()
@@ -399,10 +403,12 @@ def vae_interpolation_sampler(
                     >> vae.decoder.batch(
                         to_map=frozenset(),
                         size=steps,
+                        shared_gradient=SummedInside(),
                     )
                 ).batch(
                     to_map=frozenset({"from_image", "to_image"}),
                     size=pairs,
+                    shared_gradient=SummedInside(),
                 )
                 >> log("prediction")
                 >> drop()
@@ -459,6 +465,7 @@ def vae_disentanglement_sampler(
                 vae_labelled_code(vae=vae, label_shape=label_shape).batch(
                     to_map=frozenset({"image", "label"}),
                     size=samples,
+                    shared_gradient=SummedInside(),
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()
@@ -512,6 +519,7 @@ def vae_deformation_sampler(
                 vae_labelled_code(vae=vae, label_shape=(2,)).batch(
                     to_map=frozenset({"image", "label"}),
                     size=per_axis**2,
+                    shared_gradient=SummedInside(),
                 )
                 >> (log("prediction") @ log("label"))
                 >> drop()

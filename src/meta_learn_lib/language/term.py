@@ -11,6 +11,7 @@ from ..environment.optimizer import Optimizer
 from ..environment.origin import Origin
 from ..environment.reparametrization import Reparametrization
 from ..environment.reset_schedule import ResetSchedule
+from ..environment.shared_gradient import SharedGradient
 
 
 class Term[X, Y]:
@@ -32,8 +33,8 @@ class Term[X, Y]:
     def scan(self, to_scan: frozenset[str], length: int) -> "Term[X, Y]":
         return Scan(self, to_scan, length)
 
-    def batch(self, to_map: frozenset[str], size: int) -> "Term[X, Y]":
-        return Batch(self, to_map, size)
+    def batch(self, to_map: frozenset[str], size: int, shared_gradient: SharedGradient) -> "Term[X, Y]":
+        return Batch(self, to_map, size, shared_gradient)
 
     def learn(self, opt: Optimizer) -> "Term[X, Y]":
         return Learn(opt, self)
@@ -109,6 +110,7 @@ class Batch[X, Y](Term[X, Y]):
     cell: Term[X, Y]
     to_map: frozenset[str]
     size: int
+    shared_gradient: SharedGradient
 
 
 @dataclass(frozen=True)

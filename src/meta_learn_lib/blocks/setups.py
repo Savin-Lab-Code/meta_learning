@@ -7,6 +7,7 @@ from ..data.streams import DataStream
 from ..environment.learning_rule import LearningRule
 from ..environment.optimizer import Optimizer
 from ..environment.reset_schedule import Always
+from ..environment.shared_gradient import SharedGradient, SummedInside
 from ..language.layout import layout
 from ..language.term import Term
 from ..library.layers import observed
@@ -23,9 +24,10 @@ def batched_loss[X, Y](
     example: Term[X, Y],
     mapped: frozenset[str],
     size: int,
+    shared_gradient: SharedGradient,
     reduce: Term[Y, jax.Array],
 ) -> Term[X, jax.Array]:
-    return example.batch(to_map=mapped, size=size) >> reduce >> log(LOSS)
+    return example.batch(to_map=mapped, size=size, shared_gradient=shared_gradient) >> reduce >> log(LOSS)
 
 
 def held_out_pass[X, Y](
@@ -243,6 +245,7 @@ def whole_pool_test[X, Y](
         body=example.batch(
             to_map=mapped,
             size=batch,
+            shared_gradient=SummedInside(),
         ),
         batches=batches,
         reduce=reduce,

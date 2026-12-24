@@ -84,7 +84,7 @@ def build[X, Y](t: Scan[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]:
 
 @overload
 def build[X, Y](t: Batch[X, Y]) -> Mealy[Env, Env, Env, Env, Env, X, X, Y, Y]:
-    return batch(build(t.cell), t.to_map, t.size)
+    return batch(build(t.cell), t.to_map, t.size, t.shared_gradient)
 
 
 @overload

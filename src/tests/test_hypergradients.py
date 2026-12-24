@@ -7,6 +7,7 @@ from meta_learn_lib.choices.initializers import Constant
 from meta_learn_lib.choices.products import Relative
 from meta_learn_lib.choices.starters import Fresh
 from meta_learn_lib.environment.record import recordwise
+from meta_learn_lib.environment.shared_gradient import SummedAfter, SummedInside
 from meta_learn_lib.library.learning_rules import finite_difference, rtrl
 from meta_learn_lib.library.optimizers import sgd, storing
 from meta_learn_lib.library.reparametrizations import gradient_clip
@@ -36,11 +37,12 @@ sgd_learner = sgd(
 )
 learner_with_clip_average = sgd_learner.tensor(storing(trained=(frozenset({"clip"}), Fresh()), optstate="clip_opt"))
 
+rtrl_cell = rnn_cell.gradient(rtrl(targets=CELL_WEIGHTS, states=frozenset({"h"}), influence="influence"))
 inner_losses = {
-    "backpropagation": batched_rnn_loss(rnn_cell),
-    "rtrl": batched_rnn_loss(
-        rnn_cell.gradient(rtrl(targets=CELL_WEIGHTS, states=frozenset({"h"}), influence="influence"))
-    ),
+    "backpropagation": batched_rnn_loss(rnn_cell, SummedAfter()),
+    "backpropagation, summed inside": batched_rnn_loss(rnn_cell, SummedInside()),
+    "rtrl": batched_rnn_loss(rtrl_cell, SummedAfter()),
+    "rtrl, summed inside": batched_rnn_loss(rtrl_cell, SummedInside()),
 }
 clipped_loss = inner_losses["backpropagation"].reparam(gradient_clip(names=WEIGHTS, kind=CLIP, memory="clip"))
 
@@ -78,7 +80,7 @@ def found_and_true(step, steps: int, clip, clip_average: float):
 
 
 @pytest.mark.parametrize("steps", [1, 2, 4])
-@pytest.mark.parametrize("inner", ["backpropagation", "rtrl"])
+@pytest.mark.parametrize("inner", inner_losses)
 @pytest.mark.parametrize("outer", ["backpropagation", "rtrl"])
 def test_the_hypergradient_equals_the_hand_written_one(inner: str, outer: str, steps: int):
     step = one_training_step(inner_losses[inner], sgd_learner)

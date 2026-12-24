@@ -7,6 +7,7 @@ from ..choices.norms import NoNorm
 from ..choices.starters import Fresh, Stored
 from ..data.streams import DataStream, FromRun
 from ..data.pools import AnyRows, Part, Pool, Split
+from ..environment.shared_gradient import SummedInside
 from ..language.term import Term
 from ..library.layers import gru, lstm, rnn
 from ..library.wiring import drop, log
@@ -102,11 +103,13 @@ def row_trace_sampler(
                     >> readout.batch(
                         to_map=frozenset(),
                         size=rows,
+                        shared_gradient=SummedInside(),
                     )
                     >> activation(Softmax())
                 ).batch(
                     to_map=carried | {name},
                     size=samples,
+                    shared_gradient=SummedInside(),
                 )
                 >> log("prediction")
                 >> drop()
