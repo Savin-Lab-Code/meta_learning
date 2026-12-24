@@ -10,11 +10,17 @@ class ProbeStep: ...
 
 
 @dataclass(frozen=True)
-class Relative(ProbeStep): ...
+class Relative(ProbeStep):
+    """Scales the finite difference step to the numbers involved.
+
+    The step is ``epsilon * (1 + norm(state)) / norm(direction)``, so the same ``epsilon`` works for large and small
+    states.
+    """
 
 
 @dataclass(frozen=True)
-class Absolute(ProbeStep): ...
+class Absolute(ProbeStep):
+    """Uses ``epsilon`` as the finite difference step, as it is."""
 
 
 @overload

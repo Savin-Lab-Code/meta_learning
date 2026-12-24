@@ -13,11 +13,23 @@ class StepChange: ...
 
 @dataclass(frozen=True)
 class Damped(StepChange):
+    """Lets the influence fade: ``mu`` times the old influence is taken off at every step.
+
+    Attributes:
+        mu: Strength of the damping. ``0.0`` changes nothing.
+    """
+
     mu: float
 
 
 @dataclass(frozen=True)
 class Mixed(StepChange):
+    """Averages the influence over time: ``beta`` times the new one plus ``1 - beta`` times the old one.
+
+    Attributes:
+        beta: Share of the new influence. ``1.0`` changes nothing.
+    """
+
     beta: float
 
 
