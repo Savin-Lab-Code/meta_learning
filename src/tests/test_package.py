@@ -48,5 +48,6 @@ def test_the_examples_in_the_page_on_terms_run_and_end_as_they_should():
 
 def test_the_page_on_terms_only_names_what_is_there():
     page = (README.parent / "docs" / "terms.md").read_text()
-    table = page.split("## What is there")[1]
+    _, after = page.split("## What is there")
+    table, _ = after.split("## Where this comes from")
     assert set(re.findall(r"`(\w+)`", table)) <= set(ml.terms.__all__)

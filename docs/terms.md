@@ -51,8 +51,6 @@ from meta_learn_lib.terms import (
     Zeros,
     adam,
     bias,
-    build,
-    fold,
     held_out_pass,
     init_and_start,
     last,
@@ -62,9 +60,9 @@ from meta_learn_lib.terms import (
     paired,
     projected,
     pure,
-    recordwise,
     rnn,
     rtrl,
+    run_once,
     seed,
     sgd,
     source,
@@ -93,19 +91,11 @@ that differ from example to example. Examples whose target equals `mask_value` d
 
 ## Running a program
 
-Two calls turn a term into numbers. `init_and_start` makes its parameters and its first state, and `build` makes the
-machine that runs it. This helper is all you need:
+`init_and_start` makes the parameters and the first state of a program. `run_once` runs it on some data. Compile it as
+you would any JAX function:
 
 ```python
-@eqx.filter_jit
-def run(program, parameters, state, data):
-    inputs = Env(data=pmap(data))
-    everything = recordwise().mappend(parameters, inputs)
-    result = build(program).step.arrow.run((everything, (state, ())))
-    (next_state, output), backward = result.value
-    return next_state, output, dict(fold(result.log).arrays)
-
-
+run = eqx.filter_jit(run_once)
 truth = jnp.array([[1.0], [-2.0], [0.5]])
 
 
@@ -119,7 +109,8 @@ parameters, state = init_and_start(loss, jax.random.key(0))
 state, value, logs = run(loss, parameters, state, {"x": x, "y": y})
 ```
 
-`parameters` stay the same from call to call. `state` changes, and you hand it to the next call. For `loss` alone, the
+You get back the next state, the output, and everything that `log` wrote down. `parameters` stay the same from call to
+call. `state` changes, and you hand it to the next call. For `loss` alone, the
 weights are parameters.
 
 ## Training
@@ -274,6 +265,27 @@ Names are explicit, so you can see them. But a missing name is a valid program t
 | wiring | `source` `paired` `concat` `add` `copy` `fst` `drop` `first` `last` `total` `average` `reshape` `halves` `log` `seed` |
 | learners | `sgd` `sgd_normalized` `adam` `multiplicative_descent` `exponentiated_gradient_descent` `frozen`, changed by `first_order` `projected` `gradient_logged` |
 | gradient rules | `rtrl` `uoro` `rflo` `truncated`, changed by `changed` `finite_difference` `smoothed` |
-| changes to weights and gradients | `gradient_clip` `gradient_scale` `low_rank` `elementwise` `broadcast` |
+| changes to weights and gradients | `gradient_clip` `gradient_scale` `low_rank` `broadcast`, and `elementwise` with `Softplus` `SoftClamp` `SoftRelu` `HardRelu` `SiluPositive` `Squared` |
+| running | `init_and_start` `run_once` |
 | where states start | `Stored` a parameter, `Fresh` drawn anew, `Centered` a parameter plus noise |
 | ready programs | `baseline` `oho` `held_out_pass` `pooled_pass` |
+
+## Where this comes from
+
+A term is a **parametric lens**: a forward pass and a backward pass kept together, with parameters. The model, the loss,
+the learning rate (`seed`) and the optimizer are all of this kind, and training a model means changing the parameters
+of one lens by another (`learn`). Because the result is again a parametric lens, it can be trained in turn. This view
+is due to
+
+- G. S. H. Cruttwell, B. Gavranović, N. Ghani, P. Wilson and F. Zanasi,
+  [Categorical Foundations of Gradient-Based Learning](https://arxiv.org/abs/2103.01931), ESOP 2022.
+- The same authors, [Deep Learning with Parametric Lenses](https://arxiv.org/abs/2404.00408), 2024.
+
+This library adds state to the lens, so that a term can be repeated in time, and lets `gradient` replace the backward
+pass through that state. The rules for doing so come from
+
+- R. J. Williams and D. Zipser, [A Learning Algorithm for Continually Running Fully Recurrent Neural
+  Networks](https://doi.org/10.1162/neco.1989.1.2.270), Neural Computation, 1989 (`rtrl`).
+- C. Tallec and Y. Ollivier, [Unbiased Online Recurrent Optimization](https://arxiv.org/abs/1702.05043), 2017 (`uoro`).
+- O. Marschall, K. Cho and C. Savin, [A Unified Framework of Online Learning Algorithms for Training Recurrent Neural
+  Networks](https://jmlr.org/papers/v21/19-562.html), JMLR 2020, which compares these and others.

@@ -154,6 +154,20 @@ The same model can go into `tune_while_training`.
 
 Every name has a help text with its arguments: `help(ml.tune_while_training)`.
 
+## Build your own
+
+Both functions above are made from smaller parts, which you can put together yourself:
+[Building programs from terms](docs/terms.md).
+
+## Papers
+
+- D. J. Im, C. Savin and K. Cho, [Online hyperparameter optimization by real-time recurrent
+  learning](https://arxiv.org/abs/2102.07813), 2021. The idea behind `tune_while_training`.
+- C. Finn, P. Abbeel and S. Levine, [Model-Agnostic Meta-Learning for Fast Adaptation of Deep
+  Networks](https://arxiv.org/abs/1703.03400), 2017. The algorithm behind `learn_the_start`.
+- G. S. H. Cruttwell, B. Gavranović, N. Ghani, P. Wilson and F. Zanasi, [Deep Learning with Parametric
+  Lenses](https://arxiv.org/abs/2404.00408), 2024. The mathematics the library is built on.
+
 ## Tests
 
 ```

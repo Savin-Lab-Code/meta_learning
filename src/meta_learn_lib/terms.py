@@ -11,7 +11,7 @@ from .choices.cuts import Patches, Whole
 from .choices.initializers import Constant, LecunNormal, Normal, Orthogonal, PytorchBias, PytorchUniform, Zeros
 from .choices.momenta import AdamMoments, HeavyBall
 from .choices.norms import GroupNorm, LayerNorm, NoNorm
-from .choices.parametrizations import HardRelu, SiluPositive, SoftRelu, Softplus, Squared
+from .choices.parametrizations import HardRelu, SiluPositive, SoftClamp, SoftRelu, Softplus, Squared
 from .choices.priors import GaussianPrior
 from .choices.products import Absolute, Relative
 from .choices.reductions import PerEntry, PerExample, Total
@@ -28,7 +28,9 @@ from .environment.shared_gradient import SummedAfter, SummedInside
 from .language.build import build
 from .language.init import init_and_start
 from .language.layout import layout
+from .language.run import run_once
 from .language.term import Cell, Lift, Term
+from .lib_types import ACTIVATION, BIAS, DATA, JACOBIAN, PRNG, SCALAR
 from .library.feedback import fed, memory_scan, own_output, teacher_forcing
 from .library.layers import (
     augmented,
@@ -104,12 +106,15 @@ from .utility.distributions import rademacher, uniform_unit
 from .utility.util import prefixed
 
 __all__ = [
+    "ACTIVATION",
     "Absolute",
     "AdamMoments",
     "Always",
+    "BIAS",
     "Cell",
     "Centered",
     "Constant",
+    "DATA",
     "Damped",
     "Env",
     "Flagged",
@@ -123,6 +128,7 @@ __all__ = [
     "HeavyBall",
     "HeldUntil",
     "HorizontalFlip",
+    "JACOBIAN",
     "L2",
     "LayerNorm",
     "LearningRule",
@@ -136,6 +142,7 @@ __all__ = [
     "Optimizer",
     "Origin",
     "Orthogonal",
+    "PRNG",
     "Par",
     "Patches",
     "PerEntry",
@@ -148,8 +155,10 @@ __all__ = [
     "Relu",
     "Repeated",
     "RuleInput",
+    "SCALAR",
     "Sigmoid",
     "SiluPositive",
+    "SoftClamp",
     "SoftClip",
     "SoftNormClip",
     "SoftRelu",
@@ -249,6 +258,7 @@ __all__ = [
     "rflo",
     "rnn",
     "rtrl",
+    "run_once",
     "seed",
     "sgd",
     "sgd_normalized",

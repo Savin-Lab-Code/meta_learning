@@ -4,18 +4,17 @@ from functools import reduce
 import equinox as eqx
 import jax
 from jaxtyping import PyTree
-from pyrsistent import pmap
 
 from ..choices.starters import Fresh, Stored
 from ..environment.env import Env
 from ..environment.optimizer import Optimizer
-from ..environment.record import fold, keep_left, recordwise
+from ..environment.record import keep_left
 from ..environment.reset_schedule import Always
 from ..environment.shared_gradient import SummedInside
-from ..language.build import build
 from ..language.init import init_and_start
+from ..language.run import run_once
 from ..language.term import Term
-from ..lib_types import DATA, PRNG
+from ..lib_types import PRNG
 from ..library.optimizers import first_order, projected
 from ..library.validation import validation
 from ..library.wiring import average, drop, log, seed
@@ -131,11 +130,8 @@ def started_with(program_of: ProgramOf) -> Callable[[PyTree, jax.Array], Trainin
 def advanced_by(program_of: ProgramOf) -> Callable[[TrainingState, Mapping[str, PyTree]], tuple[TrainingState, Logs]]:
     @eqx.filter_jit
     def advance(before: TrainingState, batches: Mapping[str, PyTree]) -> tuple[TrainingState, Logs]:
-        machine = build(program_of(before.params))
-        data = Env(data=pmap({name: DATA(batch) for name, batch in batches.items()}))
-        result = machine.step.arrow.run((recordwise().mappend(before.parameters, data), (before.state, ())))
-        (state, _), _ = result.value
-        return TrainingState(parameters=before.parameters, state=state), dict(fold(result.log).arrays)
+        state, _, logs = run_once(program_of(before.params), before.parameters, before.state, batches)
+        return TrainingState(parameters=before.parameters, state=state), logs
 
     return advance
 

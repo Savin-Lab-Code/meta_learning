@@ -33,7 +33,7 @@ class Squared(Parametrization):
 
 
 @dataclass(frozen=True)
-class SoftClip(Parametrization):
+class SoftClamp(Parametrization):
     a: float | None
     b: float | None
     clip: float
@@ -94,7 +94,7 @@ def parametrization(t: Squared) -> tuple[Callable[[jax.Array], jax.Array], Calla
 
 
 @overload
-def parametrization(t: SoftClip) -> tuple[Callable[[jax.Array], jax.Array], Callable[[jax.Array], jax.Array]]:
+def parametrization(t: SoftClamp) -> tuple[Callable[[jax.Array], jax.Array], Callable[[jax.Array], jax.Array]]:
     return lambda x: softclip(x, t.a, t.b, t.clip), lambda y: y
 
 
