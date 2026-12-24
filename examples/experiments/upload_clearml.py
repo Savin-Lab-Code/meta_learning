@@ -60,6 +60,7 @@ store.store(
             {"override hydra/hydra_logging": "disabled"},
             "_self_",
         ],
+        "SCRATCH": "${oc.env:SCRATCH,/scratch/${oc.env:USER}}",
         "args": Args(
             project="utilities",
             name="upload_hdf5_curves",
@@ -67,8 +68,8 @@ store.store(
             draft=False,
         ),
         "upload": Upload(
-            log_dir="${oc.env:SCRATCH}/offline_logs",
-            marker_dir="${oc.env:SCRATCH}/upload_markers",
+            log_dir="${SCRATCH}/offline_logs",
+            marker_dir="${SCRATCH}/upload_markers",
             events_per_request=60_000,
             workers=5,
         ),
@@ -77,7 +78,7 @@ store.store(
             time="06:00:00",
             cpu=4,
             gpu=0,
-            log_dir="${oc.env:SCRATCH}/logs",
+            log_dir="${SCRATCH}/logs",
             skip_python_env_install=True,
             comment="",
         ),

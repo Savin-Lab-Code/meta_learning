@@ -42,9 +42,10 @@ from meta_learn_lib.runner.run import *
 
 LABEL_MASK = -1.0
 UNLABELED_MASK = -100.0
-DATA_ROOT = "${oc.env:SCRATCH}/datasets/data"
-LOG_ROOT = "${oc.env:SCRATCH}/offline_logs"
-CHECKPOINT_ROOT = "${oc.env:SCRATCH}/datasets/checkpoints"
+SCRATCH = "${oc.env:SCRATCH,/scratch/${oc.env:USER}}"
+DATA_ROOT = "${SCRATCH}/datasets/data"
+LOG_ROOT = "${SCRATCH}/offline_logs"
+CHECKPOINT_ROOT = "${SCRATCH}/datasets/checkpoints"
 
 RNN32_ROWS = 28
 RNN32_COLUMNS = 28

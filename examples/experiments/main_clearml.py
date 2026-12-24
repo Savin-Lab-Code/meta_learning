@@ -53,7 +53,7 @@ OWN_KNOBS = {
         time="03:00:00",
         cpu=4,
         gpu=1,
-        log_dir="${oc.env:SCRATCH}/logs",
+        log_dir="${SCRATCH}/logs",
         skip_python_env_install=True,
         comment="preemption=yes;requeue=true",
     ),
