@@ -6,6 +6,7 @@ import jax.numpy as jnp
 import pytest
 from pyrsistent import pmap
 
+from meta_learn_lib.blocks.rnn import gru_layer, lstm_layer
 from meta_learn_lib.choices.activations import Tanh
 from meta_learn_lib.choices.initializers import Constant, Zeros
 from meta_learn_lib.choices.norms import NoNorm
@@ -153,6 +154,74 @@ def test_one_influence_per_example_equals_one_over_the_whole_batch(shared_gradie
         _, gradient = value_and_gradient(program, parameters, state, Env(data=pmap({"x": DATA(inputs)})))
         assert state.influences["influence"].shape == (*rows, vector(parameters).size)
         assert jnp.allclose(vector(gradient), gradient_by_hand(parameters, 1, kept, kept), rtol=0, atol=1e-12)
+
+
+GATED = {
+    "gru": (
+        gru_layer(n_in=INPUTS, hidden=HIDDEN),
+        frozenset({"h"}),
+        eqx.nn.GRUCell(INPUTS, HIDDEN, use_bias=True, key=jax.random.key(3)),
+    ),
+    "lstm": (
+        lstm_layer(n_in=INPUTS, hidden=HIDDEN),
+        frozenset({"h", "cell"}),
+        eqx.nn.LSTMCell(INPUTS, HIDDEN, use_bias=True, key=jax.random.key(3)),
+    ),
+}
+
+
+def gated_gradient_by_hand(gates: eqx.nn.GRUCell | eqx.nn.LSTMCell) -> jax.Array:
+    def summed_states(given: eqx.nn.GRUCell | eqx.nn.LSTMCell) -> jax.Array:
+        summed = jnp.zeros(())
+        for xs in INPUT:
+            h, memory = jnp.zeros(HIDDEN), jnp.zeros(HIDDEN)
+            for x in xs:
+                match given:
+                    case eqx.nn.GRUCell():
+                        h = given(x, h)
+                    case eqx.nn.LSTMCell():
+                        h, memory = given(x, (h, memory))
+                summed += jnp.sum(h)
+        return summed
+
+    return to_vector(eqx.filter_grad(summed_states)(gates)).vector
+
+
+def gated_gradient(name: str, states: frozenset[str], shared_gradient: SharedGradient) -> jax.Array:
+    layer, _, gates = GATED[name]
+    rule = rtrl(targets=frozenset({name}), states=states, influence="influence")
+    cell = source("x", (INPUTS,)) >> layer
+    example = scanned(cell.gradient(rule) if states else cell, STEPS)
+    program = example.batch(
+        to_map=frozenset({"x", "h", "cell", "influence"}),
+        size=BATCH,
+        shared_gradient=shared_gradient,
+    )
+    parameters, state = started(program >> total())
+    match gates:
+        case eqx.nn.GRUCell():
+            parameters = Env.grus[name].set(parameters, gates)
+        case eqx.nn.LSTMCell():
+            parameters = Env.lstms[name].set(parameters, gates)
+    data = Env(data=pmap({"x": DATA(INPUT)}))
+    _, gradient = value_and_gradient(program >> total(), parameters, state, data)
+    return to_vector(restrict_keys(frozenset({name}))(gradient)).vector
+
+
+@pytest.mark.parametrize("shared_gradient", [SummedAfter(), SummedInside()], ids=["summed after", "summed inside"])
+@pytest.mark.parametrize("name", GATED)
+def test_gru_and_lstm_gradients_equal_the_ones_through_a_plain_loop(name: str, shared_gradient: SharedGradient):
+    _, states, gates = GATED[name]
+    true = gated_gradient_by_hand(gates)
+    assert jnp.max(jnp.abs(true)) > 1e-2
+    assert jnp.allclose(gated_gradient(name, frozenset(), shared_gradient), true, rtol=0, atol=1e-12)
+    assert jnp.allclose(gated_gradient(name, states, shared_gradient), true, rtol=0, atol=1e-12)
+
+
+def test_rtrl_that_tracks_only_h_of_an_lstm_is_wrong_without_an_error():
+    _, _, gates = GATED["lstm"]
+    found = gated_gradient("lstm", frozenset({"h"}), SummedInside())
+    assert not jnp.allclose(found, gated_gradient_by_hand(gates), rtol=1e-3)
 
 
 def gradient_through_changed_influence(

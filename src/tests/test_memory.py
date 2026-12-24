@@ -1,6 +1,7 @@
 from collections.abc import Callable
 import equinox as eqx
 import jax
+import jax.numpy as jnp
 import pytest
 from pyrsistent import pmap
 
@@ -20,6 +21,7 @@ from meta_learn_lib.library.optimizers import sgd
 from meta_learn_lib.library.wiring import total
 from meta_learn_lib.utility.util import to_vector
 
+from .by_hand import Weights, weights_of
 from .small_programs import (
     WEIGHTS,
     batched_rnn_loss,
@@ -103,6 +105,36 @@ def test_running_forward_only_does_not_keep_every_step(outer: str):
 def test_running_backward_does_keep_every_step(outer: str):
     growth, carried = bytes_per_training_step(value_and_gradient, outer)
     assert growth >= carried
+
+
+def test_running_forward_needs_no_more_memory_per_step_than_plain_jax():
+    def loss_by_hand(weights: Weights, x: jax.Array, y: jax.Array) -> jax.Array:
+        def one_example(xs: jax.Array, label: jax.Array) -> jax.Array:
+            def step(h: jax.Array, x_now: jax.Array) -> tuple[jax.Array, None]:
+                return jnp.tanh(weights["W"] @ h + weights["U"] @ x_now + weights["b"]), None
+
+            h, _ = jax.lax.scan(step, jnp.zeros(weights["b"].shape), xs)
+            return -jax.nn.log_softmax(weights["V"] @ h + weights["c"])[label]
+
+        return jnp.mean(jax.vmap(one_example)(x, y))
+
+    def train_by_hand(weights: Weights, x: jax.Array, y: jax.Array) -> Weights:
+        def step(held: Weights, batch: tuple[jax.Array, jax.Array]) -> tuple[Weights, None]:
+            x_now, y_now = batch
+            gradient = jax.grad(loss_by_hand)(held, x_now, y_now)
+            return {name: w - 0.3 * (gradient[name] + 0.01 * w) for name, w in held.items()}, None
+
+        trained, _ = jax.lax.scan(step, weights, (x, y))
+        return trained
+
+    def bytes_for(steps: int) -> int:
+        _, state = started(training_step)
+        data = random_batches(name="", leading=(steps,), number=1).data
+        compiled = jax.jit(train_by_hand).lower(weights_of(state), data["x"], data["y"]).compile()
+        return compiled.memory_analysis().temp_size_in_bytes
+
+    growth, _ = bytes_per_training_step(value_and_last_state, "rtrl")
+    assert growth <= (bytes_for(MANY) - bytes_for(FEW)) / (MANY - FEW)
 
 
 def test_a_scanned_oho_does_not_keep_the_influence_of_every_meta_step():

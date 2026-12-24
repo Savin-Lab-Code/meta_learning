@@ -3,16 +3,34 @@ import jax.numpy as jnp
 import pytest
 from pyrsistent import pmap
 
+from meta_learn_lib.blocks.classifiers import classifier
+from meta_learn_lib.blocks.readouts import linear_readout
+from meta_learn_lib.blocks.setups import whole_pool_test
 from meta_learn_lib.environment.env import Env
 from meta_learn_lib.environment.record import names
 from meta_learn_lib.environment.reset_schedule import Always, Flagged, ResetSchedule
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.lib_types import DATA
 from meta_learn_lib.library.learning_rules import rtrl
-from meta_learn_lib.library.wiring import total
+from meta_learn_lib.library.losses import masked_mean
+from meta_learn_lib.library.wiring import last, total
 
-from .by_hand import Weights
-from .small_programs import CARRIED, CELL_WEIGHTS, INPUTS, rnn_cell, started, value_and_gradient
+from .by_hand import Weights, rnn_loss, weights_of
+from .small_programs import (
+    BATCH,
+    CARRIED,
+    CELL_WEIGHTS,
+    CLASSES,
+    HIDDEN,
+    INPUTS,
+    PER_EXAMPLE,
+    TIME,
+    WEIGHTS,
+    random_batches,
+    rnn_cell,
+    started,
+    value_and_gradient,
+)
 
 INPUT = jax.random.normal(jax.random.key(1), (7, INPUTS))
 STARTS = jnp.array([1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0])
@@ -60,6 +78,43 @@ def test_state_and_gradient_start_again_at_every_reset_and_nowhere_else(
     assert jnp.max(jnp.abs(true_gradient["U"])) > 1e-3
     for weight, found in cell_weights(gradient).items():
         assert jnp.allclose(found, true_gradient[weight], rtol=0, atol=1e-12)
+
+
+def test_leaving_the_influence_out_of_the_reset_gives_a_wrong_gradient_without_an_error():
+    restarted = CELLS["rtrl"].reset(to_reset=frozenset({"h"}), prng="resets", schedule=Flagged(name="starts"))
+    program = restarted.scan(to_scan=frozenset({"x", "starts"}), length=len(INPUT)) >> total()
+    parameters, state = started(program)
+    data = Env(data=pmap({"x": DATA(INPUT), "starts": DATA(STARTS)}))
+    value, gradient = value_and_gradient(program, parameters, state, data)
+    true_value, true_gradient = jax.value_and_grad(sum_of_states_by_hand)(cell_weights(parameters), STARTS)
+    assert jnp.allclose(value, true_value, rtol=1e-12)
+    assert not jnp.allclose(cell_weights(gradient)["U"], true_gradient["U"], rtol=1e-2)
+
+
+def test_a_test_pass_over_many_batches_starts_every_batch_fresh_and_equals_one_big_batch():
+    batches = 4
+    example = classifier(
+        features=rnn_cell.scan(to_scan=frozenset({"x"}), length=TIME) >> last(),
+        readout=linear_readout(n_in=HIDDEN, classes=CLASSES),
+        target="y",
+        label_mask=-1.0,
+    )
+    program = whole_pool_test(
+        example=example,
+        mapped=PER_EXAMPLE,
+        batch=BATCH,
+        batches=batches,
+        reduce=masked_mean(),
+        weights=WEIGHTS,
+        to_reset=CARRIED,
+        own=PER_EXAMPLE | {"resets", "loss"},
+    )
+    parameters, state = started(program)
+    data = random_batches(name="test_", leading=(batches,), number=1)
+    value, _ = value_and_gradient(program, parameters, state, data)
+    x = data.data["test_x"].reshape(batches * BATCH, TIME, INPUTS)
+    y = data.data["test_y"].reshape(batches * BATCH)
+    assert jnp.allclose(value, rnn_loss(weights_of(state), x, y), rtol=1e-12)
 
 
 def test_a_state_that_is_always_reset_is_not_kept_and_the_rest_is():
