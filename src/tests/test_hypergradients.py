@@ -111,3 +111,27 @@ def test_rtrl_must_track_the_running_average_of_a_clip():
     assert jnp.allclose(found, true, rtol=1e-10)
     assert not jnp.allclose(without, true, rtol=1e-6)
     assert not jnp.allclose(unclipped, true, rtol=1e-2)
+
+
+def test_a_clip_on_the_validation_gradient_only_scales_the_hypergradient():
+    validation = inner_losses["backpropagation"]
+    clip = gradient_clip(names=WEIGHTS, kind=CLIP, memory="validation_clip")
+    step = one_training_step(validation, sgd_learner).gradient(over_training(states=WEIGHTS))
+    data = recordwise().mappend(
+        random_batches(name="train_", leading=(4,), number=1),
+        random_batches(name="val_", leading=(), number=2),
+    )
+    plain = train_then_validate(step=step, steps=4, validation=validation)
+    clipped = train_then_validate(step=step, steps=4, validation=validation.reparam(clip))
+    parameters, state = started(plain)
+    clipped_parameters, clipped_state = started(clipped)
+    _, gradient = value_and_gradient(plain, parameters, state, data)
+    _, clipped_gradient = value_and_gradient(clipped, clipped_parameters, clipped_state, data)
+    next_average = jnp.asarray(clipped_gradient.optstates["validation_clip"])
+    size = (next_average - 0.9 * 0.1) / 0.1
+    scale = 1.0 / jnp.sqrt(0.1**2 + size**2)
+    influence = "influence_of_hyperparameters"
+    assert clipped_state.influences[influence].shape == state.influences[influence].shape
+    for name in HYPERPARAMETERS:
+        assert jnp.allclose(clipped_gradient.scalars[name], scale * gradient.scalars[name], rtol=1e-10)
+    assert abs(scale - 1.0) > 0.1

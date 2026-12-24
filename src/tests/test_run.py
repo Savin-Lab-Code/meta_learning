@@ -1,0 +1,142 @@
+import gc
+from dataclasses import replace
+import equinox as eqx
+import jax
+import numpy as np
+
+from meta_learn_lib.blocks.setups import held_out_pass
+from meta_learn_lib.choices.initializers import Constant
+from meta_learn_lib.choices.starters import Fresh
+from meta_learn_lib.data.pools import Given
+from meta_learn_lib.data.streams import DataStream, FromRun
+from meta_learn_lib.environment.env import Env
+from meta_learn_lib.environment.reset_schedule import Always
+from meta_learn_lib.environment.shared_gradient import SummedInside
+from meta_learn_lib.library.optimizers import sgd
+from meta_learn_lib.library.wiring import drop, log
+from meta_learn_lib.logs.logs import Logging, Picture
+from meta_learn_lib.reports.reports import PlotReporter
+from meta_learn_lib.runner.checkpoints import Checkpoints, FileCheckpoints, NoCheckpoints, keys_to_data
+from meta_learn_lib.runner.run import Experiment, Sampler, run
+
+from .small_programs import (
+    CARRIED,
+    CLASSES,
+    HIDDEN,
+    INPUTS,
+    PER_EXAMPLE,
+    TIME,
+    WEIGHTS,
+    batched_rnn_loss,
+    one_training_step,
+    rnn_cell,
+)
+
+EXAMPLES = 30
+numbers = np.random.default_rng(0)
+examples = Given(
+    {
+        "x": numbers.normal(size=(EXAMPLES, TIME, INPUTS)),
+        "y": numbers.integers(0, CLASSES, size=EXAMPLES),
+    }
+)
+training_examples = DataStream(
+    pool=examples,
+    prefix="",
+    shuffle=True,
+    padding={"x": 0.0, "y": -1.0},
+    picking=(),
+    seed=FromRun(),
+)
+loss = batched_rnn_loss(rnn_cell, SummedInside()) >> log("loss")
+experiment = Experiment(
+    program=one_training_step(
+        loss,
+        sgd(
+            trained=(WEIGHTS, Fresh()),
+            learning_rate=("lr", Constant(0.3)),
+            weight_decay=("wd", Constant(0.01)),
+            momentum=("mom", Constant(0.9)),
+            optstate="opt",
+        ),
+    ).reset(to_reset=CARRIED, prng="resets", schedule=Always()),
+    streams=(training_examples,),
+    root=".",
+    steps_per_call=4,
+    calls=6,
+    global_seed=0,
+    parameter_seed=0,
+    loader_seed=0,
+    prefetch_buffer_size=2,
+    loader_workers=0,
+    must_stay_finite=frozenset({"loss"}),
+    checkpoint_every=0,
+    checkpoint_root="",
+    log_every=1,
+    log_title="",
+    logs=(),
+    samplers=(),
+)
+state_sampler = Sampler(
+    program=held_out_pass(
+        body=rnn_cell.scan(to_scan=frozenset({"x"}), length=TIME) >> log("states") >> drop(),
+        trained=(WEIGHTS, Fresh()),
+        to_reset=CARRIED,
+        prng="resets",
+        own=frozenset({"x", "h", "resets", "states"}),
+        prefix="sample_",
+    ),
+    streams=(replace(training_examples, pool=Given({"x": examples.arrays["x"]}), prefix="sample_"),),
+    every=2,
+    new_draws_each_time=True,
+    reporter=PlotReporter(
+        title="states",
+        log="sample_states",
+        x_label="time",
+        y_label="state",
+        line_names=tuple(str(unit) for unit in range(HIDDEN)),
+    ),
+)
+
+
+def weight_arrays_alive() -> int:
+    gc.collect()
+    return sum(array.shape == (HIDDEN, HIDDEN) for array in jax.live_arrays())
+
+
+def trained[Y](given: Experiment[Y], checkpoints: Checkpoints) -> tuple[Env, list[Picture], list[int]]:
+    alive_before = weight_arrays_alive()
+    pictures: list[Picture] = []
+    alive: list[int] = []
+    final = run(
+        given,
+        checkpoints,
+        Logging(
+            scalars=lambda table: alive.append(weight_arrays_alive() - alive_before),
+            picture=pictures.append,
+            flush=lambda: None,
+        ),
+    )
+    return jax.tree.map(np.asarray, eqx.filter(keys_to_data(final), eqx.is_array)), pictures, alive
+
+
+def test_a_run_that_stops_and_resumes_ends_where_a_straight_run_ends(tmp_path):
+    straight, _, _ = trained(experiment, NoCheckpoints())
+    files = FileCheckpoints(directory=str(tmp_path))
+    halfway, _, first_calls = trained(replace(experiment, calls=3, checkpoint_every=3), files)
+    resumed, _, last_calls = trained(experiment, files)
+    assert (len(first_calls), len(last_calls)) == (3, 3)
+    assert eqx.tree_equal(straight, resumed)
+    assert not eqx.tree_equal(straight, halfway)
+
+
+def test_a_sampler_neither_changes_training_nor_holds_weights_of_its_own():
+    alone, _, alive_alone = trained(experiment, NoCheckpoints())
+    with_sampler, pictures, alive_with_sampler = trained(
+        replace(experiment, samplers=(state_sampler,)),
+        NoCheckpoints(),
+    )
+    assert len(pictures) == 3
+    assert eqx.tree_equal(alone, with_sampler)
+    assert alive_with_sampler == alive_alone
+    assert max(alive_alone) > 0
