@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).parent.parent
+EXPERIMENTS = Path(__file__).parent.parent.parent / "examples" / "experiments"
 
 
 def started_run(folder: Path) -> subprocess.Popen[bytes]:
@@ -19,7 +19,7 @@ def started_run(folder: Path) -> subprocess.Popen[bytes]:
             "DELAY_ADD_ONLINE.calls=2",
             "DELAY_ADD_ONLINE.checkpoint_every=2",
         ],
-        cwd=SOURCE,
+        cwd=EXPERIMENTS,
     )
 
 

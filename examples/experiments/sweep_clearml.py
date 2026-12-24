@@ -5,7 +5,7 @@ import main_clearml
 from clearml import Task
 from clearml.automation import HyperParameterOptimizer
 
-from meta_learn_lib import configs
+import configs
 from meta_learn_lib.runner.sweeps import (
     checked_cells,
     described,

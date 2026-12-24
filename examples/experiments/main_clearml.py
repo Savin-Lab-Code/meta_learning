@@ -9,7 +9,7 @@ import jax
 from omegaconf import MISSING, DictConfig, OmegaConf
 
 from clearml_settings import ONLY_HYDRA_READER, SlurmParams
-from meta_learn_lib import configs
+import configs
 from meta_learn_lib.runner.checkpoints import ClearmlCheckpoints, FileCheckpoints, FromScratch, FromTask
 from meta_learn_lib.logs.logs import ClearmlLog, logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs

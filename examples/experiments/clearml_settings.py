@@ -1,4 +1,7 @@
+import os
 from dataclasses import dataclass
+
+os.environ["CLEARML_VCS_WORK_DIR"] = "src"
 
 
 @dataclass

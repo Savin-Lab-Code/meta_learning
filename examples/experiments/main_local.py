@@ -6,7 +6,7 @@ import hydra
 import jax
 from omegaconf import MISSING, DictConfig
 
-from meta_learn_lib import configs
+import configs
 from meta_learn_lib.runner.checkpoints import FileCheckpoints
 from meta_learn_lib.logs.logs import logging_to
 from meta_learn_lib.runner.knobs import store_knobs, trial_with_knobs

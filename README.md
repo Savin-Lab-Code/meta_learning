@@ -6,7 +6,7 @@ You bring a plain JAX loss. You keep your own training loop and your own data. T
 `step`, as Optax does.
 
 ```
-pip install meta_learn_lib
+pip install git+https://github.com/Savin-Lab-Code/meta_learning.git
 ```
 
 ## Learn the learning rate while you train
@@ -168,10 +168,13 @@ Both functions above are made from smaller parts, which you can put together you
 - G. S. H. Cruttwell, B. Gavranović, N. Ghani, P. Wilson and F. Zanasi, [Deep Learning with Parametric
   Lenses](https://arxiv.org/abs/2404.00408), 2024. The mathematics the library is built on.
 
-## Tests
+## Experiments and tests
+
+Clone the repository, then:
 
 ```
 pip install -e ".[runner,test]"
+python examples/experiments/main_local.py trial=RNN32_BASELINE_TRIAL args.cache_dir=$HOME/jax_cache
 cd src && python -m pytest tests
 ```
 
