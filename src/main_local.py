@@ -16,6 +16,7 @@ from meta_learn_lib.runner.run import evaluate, run
 @dataclass
 class Args:
     cache_dir: str
+    deterministic: bool
     run_id: str | None
 
 
@@ -25,6 +26,7 @@ store_knobs(
     also={
         "args": Args(
             cache_dir=MISSING,
+            deterministic=False,
             run_id=None,
         ),
     },
@@ -34,6 +36,12 @@ store_knobs(
 
 @hydra.main(version_base=None, config_path=None, config_name="knobs")
 def main(config: DictConfig) -> None:
+    # When XLA compiles for the GPU it times several algorithms and keeps the fastest, so the same seed can give
+    # different numbers after a new compile. args.deterministic=true gives the same bits every time, but slower:
+    # 1.4 times on OHO_RNN32, 2.6 times on OHO_SOS (L40S). When it is off, runs still repeat as long as they
+    # find their compiled program in args.cache_dir.
+    if config.args.deterministic:
+        os.environ["XLA_FLAGS"] = os.environ.get("XLA_FLAGS", "") + " --xla_gpu_deterministic_ops=true"
     jax.config.update("jax_compilation_cache_dir", os.path.expanduser(config.args.cache_dir))
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 0)

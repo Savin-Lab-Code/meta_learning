@@ -20,6 +20,7 @@ from meta_learn_lib.runner.saved_configs import config_from_saved, record_saved_
 @dataclass
 class Args:
     cache_dir: str
+    deterministic: bool
     project: str
     name: str | None
     jitter: bool
@@ -35,6 +36,7 @@ class Args:
 OWN_KNOBS = {
     "args": Args(
         cache_dir=MISSING,
+        deterministic=False,
         project="temp",
         name=None,
         jitter=True,
@@ -82,8 +84,14 @@ def main(typed: DictConfig) -> None:
             also=OWN_KNOBS,
         )
     )
-    trial = trial_with_knobs(configs=configs, config=config)
     args = config.args
+    # When XLA compiles for the GPU it times several algorithms and keeps the fastest, so the same seed can give
+    # different numbers after a new compile. args.deterministic=true gives the same bits every time, but slower:
+    # 1.4 times on OHO_RNN32, 2.6 times on OHO_SOS (L40S). When it is off, runs still repeat as long as they
+    # find their compiled program in args.cache_dir.
+    if args.deterministic:
+        os.environ["XLA_FLAGS"] = os.environ.get("XLA_FLAGS", "") + " --xla_gpu_deterministic_ops=true"
+    trial = trial_with_knobs(configs=configs, config=config)
 
     jax.config.update("jax_compilation_cache_dir", os.path.expanduser(args.cache_dir))
     jax.config.update("jax_persistent_cache_min_entry_size_bytes", -1)
