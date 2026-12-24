@@ -84,10 +84,9 @@ def series_of(name: str, logged: np.ndarray) -> dict[str, np.ndarray]:
     return {"/".join((name, *map(str, place))): per_step[:, column] for column, place in enumerate(places)}
 
 
-def table_of(logs: Env, first_step: int, log_every: int) -> Scalars:
+def table_of(logs: Env, first_step: int, steps: int, log_every: int) -> Scalars:
     per_name = (series_of(name, np.asarray(logged)) for name, logged in logs.arrays.items())
     series = {label: column for found in per_name for label, column in found.items()}
-    steps = len(next(iter(series.values())))
     iterations = first_step + 1 + np.arange(steps)
     kept = iterations % log_every == 0
     return Scalars(iterations=iterations[kept], values={label: column[kept] for label, column in series.items()})

@@ -140,3 +140,23 @@ def test_a_sampler_neither_changes_training_nor_holds_weights_of_its_own():
     assert eqx.tree_equal(alone, with_sampler)
     assert alive_with_sampler == alive_alone
     assert max(alive_alone) > 0
+
+
+def test_a_program_that_logs_nothing_still_runs():
+    silent = one_training_step(
+        batched_rnn_loss(rnn_cell, SummedInside()),
+        sgd(
+            trained=(WEIGHTS, Fresh()),
+            learning_rate=("lr", Constant(0.3)),
+            weight_decay=("wd", Constant(0.01)),
+            momentum=("mom", Constant(0.9)),
+            optstate="opt",
+        ),
+    ).reset(to_reset=CARRIED, prng="resets", schedule=Always())
+    with_logs, _, _ = trained(experiment, NoCheckpoints())
+    without_logs, _, calls = trained(
+        replace(experiment, program=silent, must_stay_finite=frozenset()),
+        NoCheckpoints(),
+    )
+    assert len(calls) == experiment.calls
+    assert eqx.tree_equal(with_logs, without_logs)
