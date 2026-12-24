@@ -30,6 +30,35 @@ The other branches are old experiments.
 
 ## Install
 
+### With Docker
+
+The image `thewillyp/devenv:1.0.94-cpu` contains Python 3.13 and every package this code needs. Start it from the top of the repository:
+
+```bash
+git clone https://github.com/Savin-Lab-Code/meta_learning
+cd meta_learning
+docker run --rm -it -v "$PWD":/workspace/meta_learning -w /workspace/meta_learning thewillyp/devenv:1.0.94-cpu bash
+```
+
+On an NVIDIA GPU use the `gpu` image:
+
+```bash
+docker run --rm -it --gpus all -v "$PWD":/workspace/meta_learning -w /workspace/meta_learning thewillyp/devenv:1.0.94-gpu bash
+```
+
+On a cluster with Singularity or Apptainer:
+
+```bash
+singularity exec docker://thewillyp/devenv:1.0.94-cpu bash
+singularity exec --nv docker://thewillyp/devenv:1.0.94-gpu bash
+```
+
+Use the numbered tags. The plain `cpu` and `gpu` tags are replaced with every new build and may no longer match this code.
+
+Inside the container, go on with [First run](#first-run). Files written to `/tmp` in a Docker container are gone when it stops, so for a real run set `data_root_dir` and `log_dir` to a folder under `/workspace/meta_learning`.
+
+### Without Docker
+
 Python 3.13 is required (the code uses `copy.replace`). `src/pyproject.toml` does not list the dependencies, so install them directly:
 
 ```bash
