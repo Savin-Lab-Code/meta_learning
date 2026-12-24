@@ -10,20 +10,11 @@ class Momentum: ...
 
 
 @dataclass(frozen=True)
-class HeavyBall(Momentum):
-    """Sums the gradients, each older one multiplied by ``momentum`` once more."""
+class HeavyBall(Momentum): ...
 
 
 @dataclass(frozen=True)
 class AdamMoments(Momentum):
-    """Averages the gradients and divides by the root of their averaged squares, as Adam does.
-
-    Attributes:
-        b2: Decay of the running mean of the squared gradient. A common choice is ``0.999``.
-        eps: Added to the denominator, outside the square root. A common choice is ``1e-8``.
-        eps_root: Added inside the square root.
-    """
-
     b2: float
     eps: float
     eps_root: float

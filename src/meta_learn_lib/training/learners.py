@@ -83,8 +83,9 @@ class ExponentiatedGradient:
         learning_rate: Size of a step in log space.
         weight_decay: Constant added to the gradient of every number. ``0.0`` turns it off.
         momentum: Decay of the running mean of the gradient. ``0.0`` turns it off.
-        momentum_kind: How the gradients are averaged, ``HeavyBall()`` or ``AdamMoments(...)`` from
-            ``meta_learn_lib.choices.momenta``.
+        momentum_kind: How the gradients are averaged. ``HeavyBall()`` sums them, each older one multiplied by
+            ``momentum`` once more. ``AdamMoments(b2, eps, eps_root)`` averages them and divides by the root of their
+            averaged squares, as Adam does.
     """
 
     learning_rate: float

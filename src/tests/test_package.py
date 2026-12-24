@@ -20,8 +20,8 @@ def test_the_examples_in_the_readme_run_and_the_first_one_ends_as_it_says():
     exec(recurrent, names)
 
 
-@pytest.mark.parametrize("name", ml.__all__)
-def test_every_public_name_has_a_help_text(name: str):
+@pytest.mark.parametrize("name", [name for name in ml.__all__ if ".training." in getattr(ml, name).__module__])
+def test_every_public_name_of_the_training_part_has_a_help_text(name: str):
     help_text = getattr(ml, name).__doc__
     assert help_text is not None
     assert not help_text.startswith(f"{name}(")

@@ -160,3 +160,7 @@ Every name has a help text with its arguments: `help(ml.tune_while_training)`.
 pip install -e ".[runner,test]"
 cd src && python -m pytest tests
 ```
+
+## License
+
+MIT

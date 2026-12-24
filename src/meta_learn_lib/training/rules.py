@@ -37,8 +37,8 @@ class Uoro:
 
     Attributes:
         distribution: Draws the noise, as ``distribution(key, shape)``. Its entries must be independent with mean zero
-            and variance one, or the gradient is biased. ``rademacher`` and ``uniform_unit`` from
-            ``meta_learn_lib.utility.distributions`` qualify.
+            and variance one, or the gradient is biased. ``rademacher`` draws plus or minus one with equal chance,
+            ``uniform_unit`` draws from a uniform distribution. Both qualify.
 
     References:
         Tallec and Ollivier, `Unbiased Online Recurrent Optimization <https://arxiv.org/abs/1702.05043>`_, 2017.
@@ -55,7 +55,9 @@ class Changed:
 
     Attributes:
         of: The rule to change.
-        changes: For example ``(Damped(mu=1e-4), Mixed(beta=0.1))``, from ``meta_learn_lib.choices.step_changes``.
+        changes: For example ``(Damped(mu=1e-4), Mixed(beta=0.1))``. ``Damped(mu)`` takes ``mu`` times the old
+            influence off at every step. ``Mixed(beta)`` keeps ``beta`` times the new influence plus ``1 - beta`` times
+            the old one.
     """
 
     of: "ForwardRule"
@@ -72,8 +74,8 @@ class Measured:
     Attributes:
         of: The rule to measure for.
         epsilon: How far ahead and behind to step. A common choice is ``1e-3``.
-        step: ``Relative()`` scales ``epsilon`` to the size of the numbers involved, ``Absolute()`` uses it as it is.
-            Both live in ``meta_learn_lib.choices.products``.
+        step: ``Relative()`` scales ``epsilon`` by ``(1 + norm(state)) / norm(direction)``, so the same value works for
+            small and large states. ``Absolute()`` uses ``epsilon`` as it is.
     """
 
     of: "ForwardRule"
