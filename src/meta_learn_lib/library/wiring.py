@@ -54,6 +54,10 @@ def total() -> Lift[jax.Array, jax.Array]:
     return Lift(R(jnp.sum))
 
 
+def average() -> Lift[jax.Array, jax.Array]:
+    return Lift(R(jnp.mean))
+
+
 def interpolate(steps: int) -> Lift[tuple[jax.Array, jax.Array], jax.Array]:
     def between(ends: tuple[jax.Array, jax.Array]) -> jax.Array:
         start, end = ends
