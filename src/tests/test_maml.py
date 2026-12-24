@@ -19,7 +19,7 @@ from meta_learn_lib.language.build import build
 from meta_learn_lib.language.layout import layout
 from meta_learn_lib.language.term import Term
 from meta_learn_lib.library.learning_rules import rtrl
-from meta_learn_lib.library.optimizers import sgd
+from meta_learn_lib.library.optimizers import first_order, sgd
 from meta_learn_lib.library.wiring import log, seed, total
 from meta_learn_lib.logs.logs import Logging
 from meta_learn_lib.runner.checkpoints import StartingFrom
@@ -28,6 +28,7 @@ from meta_learn_lib.runner.run import run
 from .by_hand import Weights, validation_loss_after_sgd, weights_of
 from .small_programs import (
     BATCH,
+    CARRIED,
     CLASSES,
     INPUTS,
     TIME,
@@ -146,6 +147,48 @@ def test_maml_moves_the_start_weights_by_the_gradient_through_the_inner_steps(th
         assert jnp.allclose(found, true[name], rtol=0, atol=1e-12)
         assert jnp.max(jnp.abs(true[name] - first_order[name])) > 1e-4
         assert jnp.max(jnp.abs(true[name] - weights_of(state)[name])) > 1e-3
+
+
+def first_order_step() -> Term[tuple[()], tuple[()]]:
+    return one_training_step(loss, first_order(learner(start=Stored(), rate=("lr", INNER_RATE), prefix="")))
+
+
+@pytest.mark.parametrize("through_inner_steps", ["backpropagation", "rtrl"])
+def test_first_order_maml_takes_the_validation_gradient_at_the_adapted_weights(through_inner_steps: str):
+    step = first_order_step()
+    match through_inner_steps:
+        case "rtrl":
+            step = with_rtrl(step, targets=WEIGHTS)
+    program = loss_over_tasks(step, TASKS)
+    parameters, state = started(program)
+    data = task_batches(leading=())
+    value, gradient = value_and_gradient(program, parameters, state, data)
+
+    def by_hand(through_gradient: ThroughGradient) -> tuple[jax.Array, Weights]:
+        return jax.value_and_grad(loss_over_tasks_by_hand)(
+            weights_of(parameters), jnp.asarray(INNER_RATE), dict(data.data), through_gradient
+        )
+
+    true_value, first = by_hand(stop)
+    _, second = by_hand(keep)
+    assert jnp.allclose(value, true_value, rtol=1e-12)
+    for name, found in weights_of(gradient).items():
+        assert jnp.allclose(found, first[name], rtol=0, atol=1e-12)
+        assert jnp.max(jnp.abs(first[name] - second[name])) > 1e-3
+
+
+def test_the_influence_of_first_order_maml_stays_the_identity_and_the_one_of_maml_does_not():
+    def influence_after(step: Term[tuple[()], tuple[()]]) -> jax.Array:
+        fresh_examples = with_rtrl(step, targets=WEIGHTS).reset(to_reset=CARRIED, prng="resets", schedule=Always())
+        program = fresh_examples.scan(to_scan=frozenset({"x", "y"}), length=INNER_STEPS)
+        parameters, state = started(program)
+        everything = recordwise().mappend(parameters, random_batches(name="", leading=(INNER_STEPS,), number=1))
+        (after, _), _ = eqx.filter_jit(build(program).step.arrow.run)((everything, (state, ()))).value
+        return after.influences["influence_of_start"]
+
+    identity = jnp.eye(NUMBER_OF_WEIGHTS)
+    assert jnp.allclose(influence_after(first_order_step()), identity, rtol=0, atol=1e-12)
+    assert jnp.max(jnp.abs(influence_after(inner_step(Stored())) - identity)) > 1e-2
 
 
 def test_all_tasks_share_one_set_of_start_weights():
