@@ -60,7 +60,7 @@ store.store(
             {"override hydra/hydra_logging": "disabled"},
             "_self_",
         ],
-        "SCRATCH": "${oc.env:SCRATCH,/scratch/${oc.env:USER}}",
+        "SCRATCH": "${oc.env:SCRATCH}",
         "args": Args(
             project="utilities",
             name="upload_hdf5_curves",
@@ -153,6 +153,7 @@ def main(config: DictConfig) -> None:
             auto_connect_frameworks=ONLY_HYDRA_READER,
             reuse_last_task_id=False,
         )
+        task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
         task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
         if args.queue is not None or args.draft:
             task.execute_remotely(queue_name=args.queue, clone=False, exit_process=True)

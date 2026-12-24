@@ -42,7 +42,7 @@ from meta_learn_lib.runner.run import *
 
 LABEL_MASK = -1.0
 UNLABELED_MASK = -100.0
-SCRATCH = "${oc.env:SCRATCH,/scratch/${oc.env:USER}}"
+SCRATCH = "${oc.env:SCRATCH}"
 DATA_ROOT = "${SCRATCH}/datasets/data"
 LOG_ROOT = "${SCRATCH}/offline_logs"
 CHECKPOINT_ROOT = "${SCRATCH}/datasets/checkpoints"

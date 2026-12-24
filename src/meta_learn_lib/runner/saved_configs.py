@@ -7,7 +7,7 @@ from hydra import compose
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
-from .knobs import plain, store_knobs
+from .knobs import store_knobs
 
 
 def save_config(config: DictConfig, name: str, project: str, tag: str, also: Mapping[str, object]) -> str:
@@ -58,14 +58,14 @@ def config_from_saved(
     typed: DictConfig,
     also: Mapping[str, object],
 ) -> DictConfig:
-    knobs = plain(OmegaConf.load(saved.get_local_copy()))
+    knobs = OmegaConf.to_container(OmegaConf.load(saved.get_local_copy()))
     if not isinstance(knobs, dict) or knobs["trial"] != typed.trial:
         raise ValueError(f"saved config {saved.id} is not for trial {typed.trial}")
     store_knobs(
         configs=configs,
         name="saved",
         also=also,
-        changed={root: subtree for root, subtree in knobs.items() if root != "trial"},
+        changed={str(root): subtree for root, subtree in knobs.items() if root != "trial"},
     )
     return compose(config_name="saved", overrides=list(HydraConfig.get().overrides.task))
 

@@ -124,6 +124,7 @@ def main(typed: DictConfig) -> None:
         reuse_last_task_id=False,
         continue_last_task=0,
     )
+    task.set_parameter("Hydra/SCRATCH", config.SCRATCH)
     task.connect(OmegaConf.to_container(config.slurm, resolve=True), name="slurm")
     if saved is not None:
         record_saved_config(
